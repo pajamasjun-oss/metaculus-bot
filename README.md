@@ -112,6 +112,7 @@
 | `SEASON_TOURNAMENT_ID` | forecasting-tools 기본값(현재 가을 33121) | **봄 시즌 ID 공지되면 입력** |
 | `FORECAST_MODELS` | 위 3개 모델 | 쉼표로 구분 |
 | `PREDICTIONS_PER_MODEL` | 1 | 모델당 예측 횟수 |
+| `MC_SHARPEN_A` | 1.15 | 객관식 확률 보정 세기(1.0=끔). 과거 3시즌 모두 개선 |
 | `EXTREMIZE_K` | 1.15 | 예/아니오 확률 보정 세기(1.0=끔). 과거 3시즌 모두에서 1.15가 점수 개선. MiniBench 결과 보고 조정 |
 
 ---

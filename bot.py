@@ -34,7 +34,15 @@ import dotenv
 dotenv.load_dotenv()
 
 from bot_helpers import check_environment, print_run_summary_banner  # noqa: E402
-from forecasting_tools import BinaryQuestion, ForecastReport, GeneralLlm, MetaculusClient  # noqa: E402
+from forecasting_tools import (  # noqa: E402
+    BinaryQuestion,
+    ForecastReport,
+    GeneralLlm,
+    MetaculusClient,
+    MultipleChoiceQuestion,
+    PredictedOption,
+    PredictedOptionList,
+)
 
 from main import FallTemplateBot2026  # noqa: E402  (main.py only runs its script under __main__)
 
@@ -90,6 +98,20 @@ def extremize(p: float, k: float = EXTREMIZE_K) -> float:
     return min(max(out, PROB_FLOOR), PROB_CEIL)
 
 
+# Same idea for multiple choice: p_i' proportional to p_i ** MC_SHARPEN_A.
+# Past 3 seasons (docs/analysis-2026-12-22.md): a=1.15 improved log score in every season.
+MC_SHARPEN_A = float(_env("MC_SHARPEN_A", "1.15"))
+MC_FLOOR = 0.005
+
+
+def sharpen(probs: list[float], a: float = MC_SHARPEN_A) -> list[float]:
+    q = [max(float(x), 1e-6) ** a for x in probs]
+    total = sum(q)
+    q = [max(x / total, MC_FLOOR) for x in q]
+    total = sum(q)
+    return [x / total for x in q]
+
+
 def _llm(model: str) -> GeneralLlm:
     return GeneralLlm(model=model, timeout=180, allowed_tries=3)
 
@@ -117,6 +139,17 @@ class Study9Bot(FallTemplateBot2026):
                 f"Calibration {question.page_url}: raw median={aggregate:.3f} -> submitted={adjusted:.3f} (k={EXTREMIZE_K})"
             )
             return adjusted
+        if isinstance(question, MultipleChoiceQuestion) and MC_SHARPEN_A != 1.0:
+            opts = aggregate.predicted_options
+            new = sharpen([o.probability for o in opts])
+            logger.info(
+                f"Calibration {question.page_url}: options "
+                + ", ".join(f"{o.option_name[:20]} {o.probability:.2f}->{p:.2f}" for o, p in zip(opts, new))
+                + f" (a={MC_SHARPEN_A})"
+            )
+            return PredictedOptionList(
+                predicted_options=[PredictedOption(option_name=o.option_name, probability=p) for o, p in zip(opts, new)]
+            )
         return aggregate
 
     async def run_research(self, question):  # type: ignore[override]
