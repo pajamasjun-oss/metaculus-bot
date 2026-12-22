@@ -3,6 +3,10 @@ name: Test Bot
 # Manual smoke test on the unscored bot-testing-area tournament.
 on:
   workflow_dispatch:
+    inputs:
+      max_questions:
+        description: "How many test questions to forecast (cost control)"
+        default: "3"
 
 concurrency:
   group: ${{ github.workflow }}
@@ -24,7 +28,7 @@ jobs:
         run: uv sync --locked --python 3.12
       - name: Run bot
         # Unscored test questions (one of every question type)
-        run: uv run python bot.py --mode test_questions
+        run: uv run python bot.py --mode test_questions --max-questions "${{ github.event.inputs.max_questions || '3' }}"
         env:
           PYTHONIOENCODING: utf-8
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}

@@ -46,7 +46,10 @@ DEFAULT_FORECAST_MODELS = (
     "openrouter/google/gemini-4-neon"
 )
 DEFAULT_HELPER_MODEL = "openrouter/anthropic/claude-haiku-5.5"  # parser + summarizer (cheap)
-DEFAULT_RESEARCH_MODEL = "openrouter/anthropic/claude-sonnet-5.6:online"
+DEFAULT_RESEARCH_MODEL = "openrouter/anthropic/claude-haiku-5.5:online"  # cheap: research was ~80% of cost with Sonnet
+# Used when the main researcher (AskNews / web model) fails, so one flaky
+# search call does not cost us the whole question (a skipped question scores 0).
+DEFAULT_FALLBACK_RESEARCH_MODEL = "openrouter/openai/gpt-6.1-terra:online"
 
 
 def _env(name: str, default: str) -> str:
@@ -87,6 +90,26 @@ class Study9Bot(FallTemplateBot2026):
                 return llm.model
             return llm
         return super().get_llm(purpose, guarantee_type)
+
+    async def run_research(self, question):  # type: ignore[override]
+        """Main researcher -> fallback web model -> no research (never lose the question here)."""
+        try:
+            research = await super().run_research(question)
+            if research and research.strip():
+                return research
+            logger.warning(f"Empty research for {question.page_url}; trying fallback")
+        except Exception as e:
+            logger.warning(f"Main research failed for {question.page_url}: {str(e)[:300]}; trying fallback")
+        try:
+            fallback = _llm(_env("FALLBACK_RESEARCH_MODEL", DEFAULT_FALLBACK_RESEARCH_MODEL))
+            prompt = self._get_research_prompt(question, fallback)
+            research = await fallback.invoke(prompt)
+            if research and research.strip():
+                return "(Research from fallback model)\n" + research
+        except Exception as e:
+            logger.warning(f"Fallback research failed for {question.page_url}: {str(e)[:300]}")
+        logger.error(f"NO RESEARCH for {question.page_url} - forecasting from question text only")
+        return "No research is available for this question (search failed). Rely on base rates and the question text."
 
 
 def build_bot(publish: bool) -> Study9Bot:
@@ -129,7 +152,22 @@ def _targets(mode: str) -> list[str | int]:
     raise ValueError(mode)
 
 
-async def run(mode: str, publish: bool) -> list[ForecastReport | BaseException]:
+def _pick_diverse(questions: list, n: int) -> list:
+    """Pick up to n questions, one of each question type first (for smoke tests)."""
+    picked, seen = [], set()
+    for q in questions:
+        if type(q).__name__ not in seen:
+            seen.add(type(q).__name__)
+            picked.append(q)
+    for q in questions:
+        if len(picked) >= n:
+            break
+        if q not in picked:
+            picked.append(q)
+    return picked[:n]
+
+
+async def run(mode: str, publish: bool, max_questions: int = 0) -> list[ForecastReport | BaseException]:
     bot = build_bot(publish)
     if mode == "test_questions":
         bot.skip_previously_forecasted_questions = False
@@ -137,7 +175,13 @@ async def run(mode: str, publish: bool) -> list[ForecastReport | BaseException]:
     for target in _targets(mode):
         logger.info(f"=== Forecasting on tournament: {target} ===")
         try:
-            results += await bot.forecast_on_tournament(target, return_exceptions=True)
+            if max_questions > 0:
+                questions = bot.metaculus_client.get_all_open_questions_from_tournament(target)
+                questions = _pick_diverse(questions, max_questions)
+                logger.info(f"Limiting to {len(questions)} question(s): {[q.page_url for q in questions]}")
+                results += await bot.forecast_questions(questions, return_exceptions=True)
+            else:
+                results += await bot.forecast_on_tournament(target, return_exceptions=True)
         except Exception as e:  # e.g. tournament id not found, API down
             logger.exception(f"Could not load tournament {target}")
             results.append(e)
@@ -173,12 +217,13 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["minibench", "seasonal", "tournament", "test_questions"], default="tournament")
     parser.add_argument("--dry-run", action="store_true", help="forecast but do NOT submit to Metaculus")
+    parser.add_argument("--max-questions", type=int, default=0, help="only forecast N questions per tournament (testing)")
     args = parser.parse_args()
     publish = not args.dry_run
 
     check_environment(strict=True)
     logger.info(f"mode={args.mode} publish={publish} models={FORECAST_MODELS} season={SEASON_TOURNAMENT_ID}")
-    results = asyncio.run(run(args.mode, publish))
+    results = asyncio.run(run(args.mode, publish, args.max_questions))
     write_github_summary(args.mode, publish, results)
     try:
         print_run_summary_banner(results, will_publish=publish, tournament_url=None)
