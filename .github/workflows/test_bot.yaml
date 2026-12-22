@@ -45,6 +45,7 @@ jobs:
           MINIBENCH_ID: ${{ vars.MINIBENCH_ID }}
           EXTREMIZE_K: ${{ vars.EXTREMIZE_K }}
           MC_SHARPEN_A: ${{ vars.MC_SHARPEN_A }}
+          RESOLUTION_CHECK_MODEL: ${{ vars.RESOLUTION_CHECK_MODEL }}
       - name: Upload forecast reports (logs)
         if: always()
         uses: actions/upload-artifact@v4

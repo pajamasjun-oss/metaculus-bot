@@ -112,6 +112,42 @@ def sharpen(probs: list[float], a: float = MC_SHARPEN_A) -> list[float]:
     return [x / total for x in q]
 
 
+# Resolution check: a careful second reading of the resolution criteria vs the research,
+# appended to the research so every forecaster sees it. Past big misses were mostly
+# misread thresholds/units/sources (docs/analysis-2026-12-22.md section 5). "off" disables.
+DEFAULT_RESOLUTION_CHECK_MODEL = "openrouter/anthropic/claude-sonnet-5.6"
+
+RESOLUTION_CHECK_PROMPT = """You are a meticulous referee for a forecasting tournament. Do NOT forecast.
+Your only job is to make sure forecasters read the question exactly right.
+
+QUESTION: {title}
+
+RESOLUTION CRITERIA:
+{criteria}
+
+FINE PRINT:
+{fine_print}
+
+EXTRA DETAILS: {extra}
+
+TODAY: {today}
+
+RESEARCH COLLECTED SO FAR:
+{research}
+
+Write a short "resolution check" (max 220 words) with exactly these bullet points:
+1. Resolves YES / the measured value is: restate in plain words exactly what must happen or what number is measured.
+2. Key details: threshold (number + unit, e.g. billion vs trillion, percent vs percentage points), inclusive/exclusive,
+   deadline date and timezone, and the named resolution source.
+3. Latest known value or state from the research, with its date, compared to the threshold
+   (e.g. "latest 2.06 trillion UAH (Apr 2026) is BELOW the 2.10 threshold"). Say "unknown" if the research does not show it.
+4. Status quo: what happens if nothing changes before the deadline?
+5. Traps: anything easy to misread (already happened before the window? partial events? source lag or revisions?
+   ambiguity Metaculus would likely resolve one way?).
+6. Missing info that would most change the answer.
+Be concrete and quote numbers. If the research contradicts itself, say so."""
+
+
 def _llm(model: str) -> GeneralLlm:
     return GeneralLlm(model=model, timeout=180, allowed_tries=3)
 
@@ -153,6 +189,37 @@ class Study9Bot(FallTemplateBot2026):
         return aggregate
 
     async def run_research(self, question):  # type: ignore[override]
+        research = await self._research_with_fallback(question)
+        check = await self._resolution_check(question, research)
+        if check:
+            research += "\n\n## Resolution check (careful independent reading of the criteria)\n" + check
+        return research
+
+    async def _resolution_check(self, question, research: str) -> str | None:
+        model = _env("RESOLUTION_CHECK_MODEL", DEFAULT_RESOLUTION_CHECK_MODEL)
+        if model.lower() in ("off", "none", "0", ""):
+            return None
+        extra = []
+        for attr in ("unit_of_measure", "lower_bound", "upper_bound", "open_lower_bound", "open_upper_bound", "options"):
+            v = getattr(question, attr, None)
+            if v not in (None, ""):
+                extra.append(f"{attr}={v}")
+        prompt = RESOLUTION_CHECK_PROMPT.format(
+            title=question.question_text,
+            criteria=getattr(question, "resolution_criteria", "") or "(none)",
+            fine_print=getattr(question, "fine_print", "") or "(none)",
+            extra="; ".join(extra) or "(none)",
+            today=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            research=(research or "")[:12000],
+        )
+        try:
+            out = await _llm(model).invoke(prompt)
+            return out.strip() if out and out.strip() else None
+        except Exception as e:  # never lose the question because of this optional step
+            logger.warning(f"Resolution check failed for {question.page_url}: {str(e)[:200]}")
+            return None
+
+    async def _research_with_fallback(self, question) -> str:
         """Main researcher -> fallback web model -> no research (never lose the question here)."""
         try:
             research = await super().run_research(question)
