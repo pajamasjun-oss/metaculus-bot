@@ -23,6 +23,7 @@ import argparse
 import asyncio
 import itertools
 import logging
+import math
 import os
 import sys
 from datetime import datetime, timezone
@@ -33,7 +34,7 @@ import dotenv
 dotenv.load_dotenv()
 
 from bot_helpers import check_environment, print_run_summary_banner  # noqa: E402
-from forecasting_tools import ForecastReport, GeneralLlm, MetaculusClient  # noqa: E402
+from forecasting_tools import BinaryQuestion, ForecastReport, GeneralLlm, MetaculusClient  # noqa: E402
 
 from main import FallTemplateBot2026  # noqa: E402  (main.py only runs its script under __main__)
 
@@ -72,6 +73,23 @@ MINIBENCH_ID = _env("MINIBENCH_ID", MetaculusClient.CURRENT_MINIBENCH_ID)
 REPORTS_DIR = Path(_env("REPORTS_DIR", "reports"))
 
 
+# Probability calibration (extremizing) for binary questions.
+# Past-data finding (docs/analysis-2026-12-22.md): the bot consensus is underconfident;
+# k=1.4 on log-odds improved log score ~5% out-of-sample. That was for a ~100-bot median,
+# so we start weaker and raise it only after checking OUR bot's MiniBench results.
+# k=1.0 turns it off. The transform is invertible, so raw forecasts can be recovered later.
+EXTREMIZE_K = float(_env("EXTREMIZE_K", "1.15"))
+PROB_FLOOR, PROB_CEIL = 0.01, 0.99
+
+
+def extremize(p: float, k: float = EXTREMIZE_K) -> float:
+    """Push a probability away from 50% on the log-odds scale: logit(p') = k * logit(p)."""
+    p = min(max(float(p), 1e-4), 1 - 1e-4)
+    z = k * math.log(p / (1 - p))
+    out = 1 / (1 + math.exp(-z))
+    return min(max(out, PROB_FLOOR), PROB_CEIL)
+
+
 def _llm(model: str) -> GeneralLlm:
     return GeneralLlm(model=model, timeout=180, allowed_tries=3)
 
@@ -90,6 +108,16 @@ class Study9Bot(FallTemplateBot2026):
                 return llm.model
             return llm
         return super().get_llm(purpose, guarantee_type)
+
+    async def _aggregate_predictions(self, predictions, question):  # type: ignore[override]
+        aggregate = await super()._aggregate_predictions(predictions, question)
+        if isinstance(question, BinaryQuestion) and EXTREMIZE_K != 1.0:
+            adjusted = extremize(aggregate)
+            logger.info(
+                f"Calibration {question.page_url}: raw median={aggregate:.3f} -> submitted={adjusted:.3f} (k={EXTREMIZE_K})"
+            )
+            return adjusted
+        return aggregate
 
     async def run_research(self, question):  # type: ignore[override]
         """Main researcher -> fallback web model -> no research (never lose the question here)."""

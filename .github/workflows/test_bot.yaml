@@ -43,6 +43,7 @@ jobs:
           PREDICTIONS_PER_MODEL: ${{ vars.PREDICTIONS_PER_MODEL }}
           SEASON_TOURNAMENT_ID: ${{ vars.SEASON_TOURNAMENT_ID }}
           MINIBENCH_ID: ${{ vars.MINIBENCH_ID }}
+          EXTREMIZE_K: ${{ vars.EXTREMIZE_K }}
       - name: Upload forecast reports (logs)
         if: always()
         uses: actions/upload-artifact@v4
