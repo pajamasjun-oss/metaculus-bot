@@ -40,11 +40,15 @@ from forecasting_tools import (  # noqa: E402
     GeneralLlm,
     MetaculusClient,
     MultipleChoiceQuestion,
+    NumericDistribution,
+    NumericQuestion,
+    Percentile,
     PredictedOption,
     PredictedOptionList,
 )
 
-from main import FallTemplateBot2026  # noqa: E402  (main.py only runs its script under __main__)
+from main import FallTemplateBot2026  # noqa: E402
+import quant  # noqa: E402  (main.py only runs its script under __main__)
 
 logger = logging.getLogger("study9bot")
 
@@ -148,12 +152,22 @@ Write a short "resolution check" (max 220 words) with exactly these bullet point
 Be concrete and quote numbers. If the research contradicts itself, say so."""
 
 
+# Quant module for market-price numeric questions (quant.py). Backtest on 37 past questions
+# (analysis/backtest_quant.py): quant alone ~= 100-bot median; 50/50 blend was best.
+QUANT_MODEL = _env("QUANT_MODEL", "openrouter/anthropic/claude-sonnet-5.6")  # "off" disables the module
+QUANT_WEIGHT = float(_env("QUANT_WEIGHT", "0.5"))  # share of the quant CDF in the submitted CDF
+
+
 def _llm(model: str) -> GeneralLlm:
     return GeneralLlm(model=model, timeout=180, allowed_tries=3)
 
 
 class Study9Bot(FallTemplateBot2026):
     """Template bot + round-robin multi-model ensemble."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._quant_results: dict = {}
 
     _model_cycle = None
 
@@ -175,6 +189,21 @@ class Study9Bot(FallTemplateBot2026):
                 f"Calibration {question.page_url}: raw median={aggregate:.3f} -> submitted={adjusted:.3f} (k={EXTREMIZE_K})"
             )
             return adjusted
+        res = self._quant_results.get(getattr(question, "id_of_question", None))
+        if isinstance(question, NumericQuestion) and res is not None and QUANT_WEIGHT > 0:
+            try:
+                cdf = aggregate.get_cdf()
+                x = [p.value for p in cdf]
+                mixed = quant.blend_cdf(x, [p.percentile for p in cdf], res.samples,
+                                        question.open_lower_bound, question.open_upper_bound, QUANT_WEIGHT)
+                blended = NumericDistribution.from_question(
+                    [Percentile(value=v, percentile=pc) for v, pc in zip(x, mixed)], question)
+                blended.get_cdf()  # validate now; fall back on any problem
+                logger.info(f"Quant blend {question.page_url}: weight={QUANT_WEIGHT}")
+                return blended
+            except Exception as e:
+                logger.warning(f"Quant blend failed for {question.page_url}: {str(e)[:200]} - using LLM forecast only")
+            return aggregate
         if isinstance(question, MultipleChoiceQuestion) and MC_SHARPEN_A != 1.0:
             opts = aggregate.predicted_options
             new = sharpen([o.probability for o in opts])
@@ -190,6 +219,21 @@ class Study9Bot(FallTemplateBot2026):
 
     async def run_research(self, question):  # type: ignore[override]
         research = await self._research_with_fallback(question)
+        if isinstance(question, NumericQuestion) and QUANT_MODEL.lower() not in ("off", "none", "0"):
+            try:
+                q = await quant.run_quant(GeneralLlm(QUANT_MODEL, temperature=0, timeout=120, allowed_tries=2), question)
+            except Exception as e:
+                logger.warning(f"Quant module error for {question.page_url}: {str(e)[:200]}")
+                q = None
+            if q:
+                spec, res = q
+                self._quant_results[question.id_of_question] = res
+                research += (
+                    "\n\n## Quant model (statistical baseline from market data)\n"
+                    + res.as_text(spec)
+                    + "\nThis baseline is well calibrated on past questions. Start from it and move away only for "
+                    "specific known events (scheduled data, announcements) that the random-walk model cannot know."
+                )
         check = await self._resolution_check(question, research)
         if check:
             research += "\n\n## Resolution check (careful independent reading of the criteria)\n" + check

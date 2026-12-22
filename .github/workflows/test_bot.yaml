@@ -26,8 +26,12 @@ jobs:
           enable-cache: true
       - name: Install dependencies
         run: uv sync --locked --python 3.12
+      - name: Market data check (quant module sources)
+        continue-on-error: true
+        run: uv run python quant.py
       - name: Run bot
-        # Unscored test questions (one of every question type)
+        if: ${{ github.event.inputs.max_questions != '0' }}
+        # Unscored test questions (max_questions=0 runs only the market data check) (one of every question type)
         run: uv run python bot.py --mode test_questions --max-questions "${{ github.event.inputs.max_questions || '3' }}"
         env:
           PYTHONIOENCODING: utf-8
@@ -46,6 +50,8 @@ jobs:
           EXTREMIZE_K: ${{ vars.EXTREMIZE_K }}
           MC_SHARPEN_A: ${{ vars.MC_SHARPEN_A }}
           RESOLUTION_CHECK_MODEL: ${{ vars.RESOLUTION_CHECK_MODEL }}
+          QUANT_MODEL: ${{ vars.QUANT_MODEL }}
+          QUANT_WEIGHT: ${{ vars.QUANT_WEIGHT }}
       - name: Upload forecast reports (logs)
         if: always()
         uses: actions/upload-artifact@v4
