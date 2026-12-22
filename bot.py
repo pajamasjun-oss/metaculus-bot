@@ -212,6 +212,52 @@ def write_github_summary(mode: str, publish: bool, results: list) -> None:
             f.write(text)
 
 
+def preflight() -> bool:
+    """Check both keys before doing any work. Never prints the key values."""
+    import requests
+
+    ok = True
+    token = os.getenv("METACULUS_TOKEN", "").strip()
+    try:
+        r = requests.get(
+            "https://www.metaculus.com/api/users/me/",
+            headers={"Authorization": f"Token {token}"},
+            timeout=30,
+        )
+        if r.ok:
+            me = r.json()
+            logger.info(f"Metaculus OK: account={me.get('username')} is_bot={me.get('is_bot')}")
+        else:
+            ok = False
+            logger.error(
+                f"METACULUS_TOKEN rejected (HTTP {r.status_code}). Token length={len(token)} "
+                "(a valid token is 40 characters; re-paste only the value, not 'METACULUS_TOKEN=...')."
+            )
+    except Exception as e:
+        ok = False
+        logger.error(f"Could not reach Metaculus: {e}")
+
+    key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if key:
+        try:
+            r = requests.get(
+                "https://openrouter.ai/api/v1/key",
+                headers={"Authorization": f"Bearer {key}"},
+                timeout=30,
+            )
+            if r.ok:
+                d = r.json().get("data", {})
+                logger.info(f"OpenRouter OK: limit_remaining={d.get('limit_remaining')} usage={d.get('usage')}")
+            else:
+                ok = False
+                logger.error(f"OPENROUTER_API_KEY rejected (HTTP {r.status_code}). Key length={len(key)}")
+        except Exception as e:
+            logger.warning(f"Could not check OpenRouter key: {e}")
+    if not ok:
+        write_github_summary("preflight", False, [RuntimeError("Key check failed - see log (keys are never printed)")])
+    return ok
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     parser = argparse.ArgumentParser()
@@ -223,7 +269,12 @@ def main() -> int:
 
     check_environment(strict=True)
     logger.info(f"mode={args.mode} publish={publish} models={FORECAST_MODELS} season={SEASON_TOURNAMENT_ID}")
-    results = asyncio.run(run(args.mode, publish, args.max_questions))
+    for name in ("METACULUS_TOKEN", "OPENROUTER_API_KEY"):  # tolerate stray spaces/newlines in pasted secrets
+        if os.getenv(name):
+            os.environ[name] = os.environ[name].strip()
+    if not preflight():
+        return 1
+    results =asyncio.run(run(args.mode, publish, args.max_questions))
     write_github_summary(args.mode, publish, results)
     try:
         print_run_summary_banner(results, will_publish=publish, tournament_url=None)
