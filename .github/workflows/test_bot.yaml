@@ -1,0 +1,49 @@
+name: Test Bot
+
+# Manual smoke test on the unscored bot-testing-area tournament.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  forecast_job:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked --python 3.12
+      - name: Run bot
+        # Unscored test questions (one of every question type)
+        run: uv run python bot.py --mode test_questions
+        env:
+          PYTHONIOENCODING: utf-8
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
+          ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
+          ASKNEWS_API_KEY: ${{ secrets.ASKNEWS_API_KEY }}
+          # Optional non-secret settings (Settings > Secrets and variables > Actions > Variables)
+          FORECAST_MODELS: ${{ vars.FORECAST_MODELS }}
+          HELPER_MODEL: ${{ vars.HELPER_MODEL }}
+          RESEARCH_MODEL: ${{ vars.RESEARCH_MODEL }}
+          PREDICTIONS_PER_MODEL: ${{ vars.PREDICTIONS_PER_MODEL }}
+          SEASON_TOURNAMENT_ID: ${{ vars.SEASON_TOURNAMENT_ID }}
+          MINIBENCH_ID: ${{ vars.MINIBENCH_ID }}
+      - name: Upload forecast reports (logs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.run_id }}
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 30

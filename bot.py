@@ -1,0 +1,192 @@
+"""
+Study 9 Metaculus bot — thin layer on top of the official template (main.py).
+
+What it adds to the template (main.py is kept untouched so template updates are easy to merge):
+  1. Ensemble: the "default" forecaster LLM rotates through FORECAST_MODELS
+     (Anthropic / OpenAI / Google via OpenRouter by default). The framework then takes the
+     median (binary) or the per-percentile aggregate (numeric / multiple choice).
+  2. Research: AskNews if ASKNEWS_API_KEY (or ASKNEWS_CLIENT_ID+ASKNEWS_SECRET) is set, otherwise an
+     OpenRouter web-search model (`<model>:online`).
+  3. Safety: a question is only submitted when enough individual predictions succeed
+     (REQUIRED_SUCCESS_RATIO). Any failed question makes the run exit with code 1, so
+     GitHub Actions marks the run as failed and e-mails the repo owner.
+  4. Modes: minibench / seasonal / tournament (both) / test_questions, plus --dry-run.
+
+Usage (local):
+  .venv\\Scripts\\python.exe bot.py --mode test_questions --dry-run
+  .venv\\Scripts\\python.exe bot.py --mode minibench
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import itertools
+import logging
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import dotenv
+
+dotenv.load_dotenv()
+
+from bot_helpers import check_environment, print_run_summary_banner  # noqa: E402
+from forecasting_tools import ForecastReport, GeneralLlm, MetaculusClient  # noqa: E402
+
+from main import FallTemplateBot2026  # noqa: E402  (main.py only runs its script under __main__)
+
+logger = logging.getLogger("study9bot")
+
+# ---- configuration (all overridable with environment variables / GitHub "Variables") ----
+DEFAULT_FORECAST_MODELS = (
+    "openrouter/anthropic/claude-sonnet-5.6,"
+    "openrouter/openai/gpt-6.2-sol,"
+    "openrouter/google/gemini-4-neon"
+)
+DEFAULT_HELPER_MODEL = "openrouter/anthropic/claude-haiku-5.5"  # parser + summarizer (cheap)
+DEFAULT_RESEARCH_MODEL = "openrouter/anthropic/claude-sonnet-5.6:online"
+
+
+def _env(name: str, default: str) -> str:
+    value = os.getenv(name, "").strip()
+    return value or default
+
+
+def _has_real(name: str) -> bool:
+    value = os.getenv(name, "").strip()
+    return bool(value) and value != "REPLACE_ME"
+
+
+FORECAST_MODELS = [m.strip() for m in _env("FORECAST_MODELS", DEFAULT_FORECAST_MODELS).split(",") if m.strip()]
+PREDICTIONS_PER_MODEL = int(_env("PREDICTIONS_PER_MODEL", "1"))
+REQUIRED_SUCCESS_RATIO = float(_env("REQUIRED_SUCCESS_RATIO", "0.6"))
+# The seasonal tournament id changes every season (spring 2027 = new id). The
+# forecasting-tools constant may lag behind, so it can be overridden here.
+SEASON_TOURNAMENT_ID = _env("SEASON_TOURNAMENT_ID", str(MetaculusClient.CURRENT_AI_COMPETITION_ID))
+MINIBENCH_ID = _env("MINIBENCH_ID", MetaculusClient.CURRENT_MINIBENCH_ID)
+REPORTS_DIR = Path(_env("REPORTS_DIR", "reports"))
+
+
+def _llm(model: str) -> GeneralLlm:
+    return GeneralLlm(model=model, timeout=180, allowed_tries=3)
+
+
+class Study9Bot(FallTemplateBot2026):
+    """Template bot + round-robin multi-model ensemble."""
+
+    _model_cycle = None
+
+    def get_llm(self, purpose: str = "default", guarantee_type=None):  # type: ignore[override]
+        if purpose == "default" and len(FORECAST_MODELS) > 1:
+            if Study9Bot._model_cycle is None:
+                Study9Bot._model_cycle = itertools.cycle([_llm(m) for m in FORECAST_MODELS])
+            llm = next(Study9Bot._model_cycle)
+            if guarantee_type == "string_name":
+                return llm.model
+            return llm
+        return super().get_llm(purpose, guarantee_type)
+
+
+def build_bot(publish: bool) -> Study9Bot:
+    if _has_real("ASKNEWS_API_KEY") or (_has_real("ASKNEWS_CLIENT_ID") and _has_real("ASKNEWS_SECRET")):
+        researcher: str | GeneralLlm = "asknews/news-summaries"
+    else:
+        researcher = _llm(_env("RESEARCH_MODEL", DEFAULT_RESEARCH_MODEL))
+    helper = _llm(_env("HELPER_MODEL", DEFAULT_HELPER_MODEL))
+    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    return Study9Bot(
+        research_reports_per_question=1,
+        predictions_per_research_report=PREDICTIONS_PER_MODEL * len(FORECAST_MODELS),
+        use_research_summary_to_forecast=False,
+        publish_reports_to_metaculus=publish,
+        folder_to_save_reports_to=str(REPORTS_DIR),
+        skip_previously_forecasted_questions=True,
+        extra_metadata_in_explanation=True,
+        required_successful_predictions=REQUIRED_SUCCESS_RATIO,
+        llms={
+            "default": _llm(FORECAST_MODELS[0]),
+            "summarizer": helper,
+            "researcher": researcher,
+            "parser": helper,
+        },
+    )
+
+
+def _targets(mode: str) -> list[str | int]:
+    def as_id(v: str) -> str | int:
+        return int(v) if v.isdigit() else v
+
+    if mode == "minibench":
+        return [as_id(MINIBENCH_ID)]
+    if mode == "seasonal":
+        return [as_id(SEASON_TOURNAMENT_ID)]
+    if mode == "tournament":
+        return [as_id(SEASON_TOURNAMENT_ID), as_id(MINIBENCH_ID)]
+    if mode == "test_questions":
+        return ["bot-testing-area"]
+    raise ValueError(mode)
+
+
+async def run(mode: str, publish: bool) -> list[ForecastReport | BaseException]:
+    bot = build_bot(publish)
+    if mode == "test_questions":
+        bot.skip_previously_forecasted_questions = False
+    results: list[ForecastReport | BaseException] = []
+    for target in _targets(mode):
+        logger.info(f"=== Forecasting on tournament: {target} ===")
+        try:
+            results += await bot.forecast_on_tournament(target, return_exceptions=True)
+        except Exception as e:  # e.g. tournament id not found, API down
+            logger.exception(f"Could not load tournament {target}")
+            results.append(e)
+    try:
+        bot.log_report_summary(results, raise_errors=False)  # type: ignore[arg-type]
+    except Exception:
+        logger.exception("log_report_summary failed (ignored)")
+    return results
+
+
+def write_github_summary(mode: str, publish: bool, results: list) -> None:
+    path = os.getenv("GITHUB_STEP_SUMMARY")
+    ok = [r for r in results if isinstance(r, ForecastReport)]
+    bad = [r for r in results if not isinstance(r, ForecastReport)]
+    lines = [
+        f"## Study9 bot run — {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC",
+        f"- mode: `{mode}`, publish: `{publish}`, models: `{', '.join(FORECAST_MODELS)}`",
+        f"- forecasts made: **{len(ok)}**, failures: **{len(bad)}**",
+    ]
+    for r in ok:
+        lines.append(f"  - {r.question.page_url}")
+    for e in bad:
+        lines.append(f"  - ERROR: `{str(e)[:300]}`")
+    text = "\n".join(lines) + "\n"
+    print(text)
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text)
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=["minibench", "seasonal", "tournament", "test_questions"], default="tournament")
+    parser.add_argument("--dry-run", action="store_true", help="forecast but do NOT submit to Metaculus")
+    args = parser.parse_args()
+    publish = not args.dry_run
+
+    check_environment(strict=True)
+    logger.info(f"mode={args.mode} publish={publish} models={FORECAST_MODELS} season={SEASON_TOURNAMENT_ID}")
+    results = asyncio.run(run(args.mode, publish))
+    write_github_summary(args.mode, publish, results)
+    try:
+        print_run_summary_banner(results, will_publish=publish, tournament_url=None)
+    except Exception:
+        pass
+    failures = [r for r in results if not isinstance(r, ForecastReport)]
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
