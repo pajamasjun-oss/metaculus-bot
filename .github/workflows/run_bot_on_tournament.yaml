@@ -53,6 +53,8 @@ jobs:
           RESOLUTION_CHECK_MODEL: ${{ vars.RESOLUTION_CHECK_MODEL }}
           QUANT_MODEL: ${{ vars.QUANT_MODEL }}
           QUANT_WEIGHT: ${{ vars.QUANT_WEIGHT }}
+          MARKETS_MODEL: ${{ vars.MARKETS_MODEL }}
+          MARKET_SOURCES: ${{ vars.MARKET_SOURCES }}
       - name: Upload forecast reports (logs)
         if: always()
         uses: actions/upload-artifact@v4

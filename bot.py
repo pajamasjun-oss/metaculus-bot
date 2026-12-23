@@ -48,6 +48,7 @@ from forecasting_tools import (  # noqa: E402
 )
 
 from main import FallTemplateBot2026  # noqa: E402
+import markets  # noqa: E402
 import quant  # noqa: E402  (main.py only runs its script under __main__)
 
 logger = logging.getLogger("study9bot")
@@ -158,6 +159,13 @@ QUANT_MODEL = _env("QUANT_MODEL", "openrouter/anthropic/claude-sonnet-5.6")  # "
 QUANT_WEIGHT = float(_env("QUANT_WEIGHT", "0.5"))  # share of the quant CDF in the submitted CDF
 
 
+# Prediction-market lookup (markets.py): live Kalshi / Manifold prices on the same event, added to the
+# research text (not blended into the numbers). About 1 in 5 past bot questions had such a market
+# (docs/analysis-2026-12-22.md section 11). Cost: 3 small Haiku calls per question.
+MARKETS_MODEL = _env("MARKETS_MODEL", "openrouter/anthropic/claude-haiku-5.5")  # "off" disables the lookup
+MARKET_SOURCES = tuple(x.strip() for x in _env("MARKET_SOURCES", "kalshi,manifold").split(",") if x.strip())
+
+
 def _llm(model: str) -> GeneralLlm:
     return GeneralLlm(model=model, timeout=180, allowed_tries=3)
 
@@ -218,7 +226,7 @@ class Study9Bot(FallTemplateBot2026):
         return aggregate
 
     async def run_research(self, question):  # type: ignore[override]
-        research = await self._research_with_fallback(question)
+        research, market = await asyncio.gather(self._research_with_fallback(question), self._market_prices(question))
         if isinstance(question, NumericQuestion) and QUANT_MODEL.lower() not in ("off", "none", "0"):
             try:
                 q = await quant.run_quant(GeneralLlm(QUANT_MODEL, temperature=0, timeout=120, allowed_tries=2), question)
@@ -234,10 +242,22 @@ class Study9Bot(FallTemplateBot2026):
                     + "\nThis baseline is well calibrated on past questions. Start from it and move away only for "
                     "specific known events (scheduled data, announcements) that the random-walk model cannot know."
                 )
+        if market:
+            research += "\n\n" + market
         check = await self._resolution_check(question, research)
         if check:
             research += "\n\n## Resolution check (careful independent reading of the criteria)\n" + check
         return research
+
+    async def _market_prices(self, question) -> str | None:
+        if MARKETS_MODEL.lower() in ("off", "none", "0"):
+            return None
+        try:
+            llm = GeneralLlm(MARKETS_MODEL, temperature=0, timeout=90, allowed_tries=2)
+            return await markets.lookup(llm, question, MARKET_SOURCES)
+        except Exception as e:  # optional step: never lose the question because of it
+            logger.warning(f"Market lookup failed for {question.page_url}: {str(e)[:200]}")
+            return None
 
     async def _resolution_check(self, question, research: str) -> str | None:
         model = _env("RESOLUTION_CHECK_MODEL", DEFAULT_RESOLUTION_CHECK_MODEL)
