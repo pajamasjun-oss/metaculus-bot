@@ -2,7 +2,8 @@ name: Forecast on new AI tournament questions
 
 # Runs on GitHub's servers (your PC can be off). Questions stay open ~3 hours,
 # so a run every 30 minutes is plenty. GitHub's own schedule is NOT reliable: on
-# 2026-12-22/23 it fired only every 4-8 hours. The real timer is an outside service
+# 2026-12-22/23 it fired only every 4-8 hours. The main runner is the owner's PC (scheduled_run.py);
+# this workflow is the backup. If the PC is unavailable, use an outside service
 # that calls workflow_dispatch with source=timer; the schedule below is only a backup.
 on:
   workflow_dispatch:

@@ -27,7 +27,7 @@
 
 ### 시간 제한
 - 문항은 **무작위 시각에 열리고 약 3시간 동안만** 열려 있음. 여러 문항이 동시에 열릴 수 있음(보통 5개 이하, 많으면 10개).
-- 그래서 PC 와 무관하게 **GitHub Actions 에서 30분마다 실행**해야 함. 단, GitHub 자체 예약은 믿을 수 없음(2026-12-22~23 실측: 58시간 동안 5회, 간격 최대 7.7시간) → **외부 타이머가 깨우는 방식**을 씀(아래 '외부 타이머').
+- 그래서 **30분마다 실행**해야 함. GitHub 자체 예약은 믿을 수 없어서(2026-12-22~23 실측: 58시간 동안 5회, 간격 최대 7.7시간) **이 PC 의 작업 스케줄러가 주 실행**, GitHub 예약은 예비(아래 'PC 자동 실행').
 
 ---
 
@@ -95,7 +95,7 @@
 | `bot.py` | 우리 봇(실행 진입점) |
 | `quant.py`, `markets.py` | 퀀트 모듈, 예측시장 조회 (각각 `python quant.py`, `python markets.py` 로 단독 시험) |
 | `main.py`, `bot_helpers.py`, `main_with_no_framework.py`, `integrations/` | 공식 템플릿 원본 |
-| `.github/workflows/run_bot_on_tournament.yaml` | 대회 예측 실행 (외부 타이머 30분마다 + GitHub 예약은 예비용) |
+| `.github/workflows/run_bot_on_tournament.yaml` | 대회 예측 실행 (예비용: GitHub 예약은 몇 시간에 한 번만 돎) |
 | `.github/workflows/test_bot.yaml` | 수동 테스트(테스트 공간) |
 | `.github/workflows/review_bot.yaml` | (선택) 해결된 문항 성적 리뷰, 기본 꺼짐 |
 | `.env` | 내 PC 용 키 보관(**커밋 안 됨**, `.gitignore` 처리) |
@@ -126,7 +126,14 @@
 | `MC_SHARPEN_A` | 1.15 | 객관식 확률 보정 세기(1.0=끔). 과거 3시즌 모두 개선 |
 | `EXTREMIZE_K` | 1.15 | 예/아니오 확률 보정 세기(1.0=끔). 과거 3시즌 모두에서 1.15가 점수 개선. MiniBench 결과 보고 조정 |
 
-### 외부 타이머 (cron-job.org, 무료)
+### PC 자동 실행 (주 실행)
+- Windows 작업 스케줄러의 **`MetaculusBot`** 작업이 30분마다(매시 08·38분) `scheduled_run.py` 를 창 없이 실행. 기본 `minibench`, `.env` 의 `BOT_MODE` 로 변경.
+- 기록: `logs/local_날짜.log` (60일 보관)
+- 켜기: `Enable-ScheduledTask MetaculusBot` / 끄기: `Disable-ScheduledTask MetaculusBot` (또는 이 폴더에 `PAUSE` 파일 만들기)
+- Windows 에 **로그인된 상태**에서만 돎(화면 꺼짐·잠금은 괜찮음). 재부팅 후에는 로그인해야 다시 시작.
+- GitHub 의 `BOT_ENABLED=false` 는 PC 실행을 멈추지 **않음**.
+
+### 외부 타이머 (cron-job.org, 무료) — 지금은 안 씀, PC 를 못 쓸 때의 대안
 - 30분마다 `POST https://api.github.com/repos/pajamasjun-oss/metaculus-bot/actions/workflows/run_bot_on_tournament.yaml/dispatches`
 - 본문: `{"ref":"main","inputs":{"source":"timer"}}`
 - 헤더: `Accept: application/vnd.github+json`, `Authorization: Bearer <GitHub 토큰>`

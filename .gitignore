@@ -180,3 +180,7 @@ temp/
 reports/
 template_ref/
 data/
+
+# Local scheduled runs
+logs/
+PAUSE
