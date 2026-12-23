@@ -120,6 +120,8 @@
 | `QUANT_WEIGHT` | 0.5 | 숫자 질문 제출 분포에서 퀀트 결과 비중 |
 | `MARKETS_MODEL` | claude-haiku-5.5 | 예측시장 조회 모델(`off`=끔). 질문당 약 1원 |
 | `MARKET_SOURCES` | `kalshi,manifold` | 조회할 예측시장 |
+| `FORECAST_MAX_TOKENS` | 24000 | 예측 AI 답변 길이 상한(OpenRouter 미리 잡는 금액 제한). 측정 최대 약 1.1만 |
+| `QUESTION_CONCURRENCY` | 2 | 동시에 예측하는 질문 수 |
 | `RESOLUTION_CHECK_MODEL` | claude-sonnet-5.6 | 판정 기준 확인 단계 모델(`off`=끔). 질문당 약 2~3센트 |
 | `MC_SHARPEN_A` | 1.15 | 객관식 확률 보정 세기(1.0=끔). 과거 3시즌 모두 개선 |
 | `EXTREMIZE_K` | 1.15 | 예/아니오 확률 보정 세기(1.0=끔). 과거 3시즌 모두에서 1.15가 점수 개선. MiniBench 결과 보고 조정 |
@@ -135,7 +137,8 @@
 - [x] 개인 OpenRouter 키($10 충전, 테스트용)로 PC 시험 → 3문제 성공, 비용 절감(문제당 약 $0.11)
 - [x] 공개 저장소 https://github.com/pajamasjun-oss/metaculus-bot , Secrets 2개 등록, 자동 실행은 `BOT_ENABLED=false` 로 일시 정지
 - [x] GitHub 서버에서 `bot-testing-area` 실제 제출 성공(3문제, 3분 26초) — 이진·수치·개수형 확인
-- [ ] 과거 질문 분석(종류별 비율, 봇들이 점수를 잃는 곳) → 개선 우선순위 결정
+- [x] 과거 질문 분석(종류별 비율, 봇들이 점수를 잃는 곳) → 개선 우선순위 결정 ([분석](docs/analysis-2026-12-22.md))
+- [x] 실전 전 점검 (2026-12-23): 테스트 공간에서 5종류(예/아니오·숫자·개수·객관식·날짜) 모두 제출 성공. 잔액이 적을 때 OpenRouter 가 동시 요청을 거절(402)하는 문제를 찾아 답변 길이 상한 + 동시 2문제로 수정
 - [ ] 1월 **새 MiniBench 라운드 시작일**에 맞춰 첫 MiniBench 참가 (크레딧 보너스는 *처음 참가한 MiniBench 1회* 성적으로 결정되므로, 끝나가는 라운드에 들어가지 않음)
 - [ ] 1월 시즌 등록(아래 체크리스트)
 
@@ -144,7 +147,7 @@
 1. [ ] 봇 계정이 **주(primary) 봇**인지 확인 (Settings → My Forecasting Bots)
 2. [ ] 참가 신청서 작성 완료 + LLM 크레딧 받음 (`limit_remaining` 확인)
 3. [ ] AskNews 무료 키 신청·발급 → GitHub Secret `ASKNEWS_API_KEY` (또는 `ASKNEWS_CLIENT_ID`/`ASKNEWS_SECRET`)
-4. [ ] 테스트 공간에서 모든 문항 유형 무사고 → 1월 새 MiniBench 라운드에서도 무사고(모든 문항 제출, 실패 메일 0건)
+4. [ ] 테스트 공간에서 모든 문항 유형 무사고(**완료 2026-12-23**) → 1월 새 MiniBench 라운드에서도 무사고(모든 문항 제출, 실패 메일 0건)
 5. [ ] 봄 시즌 공지 확인 → 대회 ID 를 GitHub 변수 `SEASON_TOURNAMENT_ID` 에 입력, `BOT_MODE=tournament`
 6. [ ] `forecasting-tools` 새 버전 확인(시즌 바뀔 때 템플릿이 갱신됨) → `uv lock --upgrade-package forecasting-tools`
 7. [ ] GitHub 실패 알림 메일이 오는지 확인 (GitHub → Settings → Notifications → Actions)
@@ -153,7 +156,10 @@
 10. [ ] Discord `build-a-forecasting-bot` 채널 / 자료 페이지 댓글 알림 구독(공지 확인용)
 
 ## 8. 비용·운영 메모
-- **실측 (2026-12-22, 테스트 질문 3개)**: 검색을 Sonnet `:online` 으로 하면 문제당 약 $0.6 → Haiku `:online` 으로 바꾸니 문제당 약 **$0.11**. 시즌 약 800문제 기준 약 $90. 처리 시간 문제당 1~2분.
+- **실측 (2026-12-22, 테스트 질문 3개)**: 검색을 Sonnet `:online` 으로 하면 문제당 약 $0.6 → Haiku `:online` 으로 바꾸니 문제당 약 **$0.11**. 처리 시간 문제당 1~2분.
+- **실측 (2026-12-23, 판정 기준 확인·예측시장 조회 추가 후, 3문제 $0.6)**: 문제당 약 **$0.2**. 시즌 약 800문제면 약 $160. 가장 비싼 부분은 Gemini 4 Neon 이 숫자 질문에서 생각을 길게 하는 것(한 번에 약 $0.17).
+- **OpenRouter 잔액은 넉넉히**: OpenRouter 는 실행 중인 요청마다 "최대로 나올 수 있는 비용"을 잔액에서 미리 잡아 두고, 합이 잔액을 넘으면 거절함(HTTP 402). 답변 길이 상한(`FORECAST_MAX_TOKENS`)과 동시 2문제로 줄였지만, 잔액은 최소 $10 이상 유지 권장.
+- **알려진 한계 — 날짜 질문**: 템플릿이 10번째 백분위수 아래 10% 를 질문 범위 시작점까지 고르게 펴서, 이미 지난 날짜에 확률이 남음(예: 우크라이나 계엄 질문 10%). 지난 3시즌 봇 질문 785개 중 날짜 질문은 0개라 미룸.
 - GitHub Actions: **공개 저장소는 무료 무제한**, 비공개 저장소는 월 2,000분 무료. 30분 간격이면 월 약 1,440회 실행이라 비공개로 하면 한도에 근접 → 비공개로 할 경우 간격을 늘리거나 공개 검토.
 - GitHub 예약 실행은 몇 분~수십 분 늦을 수 있음(문항이 3시간 열려 있어 보통 문제없음). 공개 저장소는 60일간 커밋이 없으면 예약 실행이 자동 정지됨.
 - 키는 절대 코드·문서·커밋에 쓰지 않음. 내 PC 는 `.env`, GitHub 은 Secrets.

@@ -166,8 +166,20 @@ MARKETS_MODEL = _env("MARKETS_MODEL", "openrouter/anthropic/claude-haiku-5.5")  
 MARKET_SOURCES = tuple(x.strip() for x in _env("MARKET_SOURCES", "kalshi,manifold").split(",") if x.strip())
 
 
-def _llm(model: str) -> GeneralLlm:
-    return GeneralLlm(model=model, timeout=180, allowed_tries=3)
+# OpenRouter reserves each running request's worst-case cost (max output tokens x price) and refuses new
+# requests once the reservations pass the balance (HTTP 402 "in_flight_budget_exhausted": Test Bot run of
+# 2026-12-23 with ~$4.6 left; uncapped, one Gemini 4 Neon request alone reserves ~$14). Measured outputs on
+# template prompts: 0.2k-1.6k tokens, Gemini on a numeric question 10.8k (mostly thinking) -> 24k leaves room.
+FORECAST_MAX_TOKENS = int(_env("FORECAST_MAX_TOKENS", "24000"))
+HELPER_MAX_TOKENS = 8000  # research, parser, summarizer, fallback research
+SHORT_MAX_TOKENS = 6000  # resolution check, quant spec, market lookup
+# Questions forecast at the same time (each runs 3 forecasters at once). Past seasons opened at most
+# 6 questions in the same hour, so 2 at a time still finishes well inside the 45-minute job limit.
+QUESTION_CONCURRENCY = max(1, int(_env("QUESTION_CONCURRENCY", "2")))
+
+
+def _llm(model: str, max_tokens: int = HELPER_MAX_TOKENS) -> GeneralLlm:
+    return GeneralLlm(model=model, timeout=180, allowed_tries=3, max_tokens=max_tokens)
 
 
 class Study9Bot(FallTemplateBot2026):
@@ -176,13 +188,18 @@ class Study9Bot(FallTemplateBot2026):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._quant_results: dict = {}
+        self._question_slots = asyncio.Semaphore(QUESTION_CONCURRENCY)
+
+    async def _run_individual_question_with_error_propagation(self, question):  # type: ignore[override]
+        async with self._question_slots:
+            return await super()._run_individual_question_with_error_propagation(question)
 
     _model_cycle = None
 
     def get_llm(self, purpose: str = "default", guarantee_type=None):  # type: ignore[override]
         if purpose == "default" and len(FORECAST_MODELS) > 1:
             if Study9Bot._model_cycle is None:
-                Study9Bot._model_cycle = itertools.cycle([_llm(m) for m in FORECAST_MODELS])
+                Study9Bot._model_cycle = itertools.cycle([_llm(m, FORECAST_MAX_TOKENS) for m in FORECAST_MODELS])
             llm = next(Study9Bot._model_cycle)
             if guarantee_type == "string_name":
                 return llm.model
@@ -229,7 +246,8 @@ class Study9Bot(FallTemplateBot2026):
         research, market = await asyncio.gather(self._research_with_fallback(question), self._market_prices(question))
         if isinstance(question, NumericQuestion) and QUANT_MODEL.lower() not in ("off", "none", "0"):
             try:
-                q = await quant.run_quant(GeneralLlm(QUANT_MODEL, temperature=0, timeout=120, allowed_tries=2), question)
+                q = await quant.run_quant(GeneralLlm(QUANT_MODEL, temperature=0, timeout=120, allowed_tries=2,
+                                                    max_tokens=SHORT_MAX_TOKENS), question)
             except Exception as e:
                 logger.warning(f"Quant module error for {question.page_url}: {str(e)[:200]}")
                 q = None
@@ -253,7 +271,7 @@ class Study9Bot(FallTemplateBot2026):
         if MARKETS_MODEL.lower() in ("off", "none", "0"):
             return None
         try:
-            llm = GeneralLlm(MARKETS_MODEL, temperature=0, timeout=90, allowed_tries=2)
+            llm = GeneralLlm(MARKETS_MODEL, temperature=0, timeout=90, allowed_tries=2, max_tokens=SHORT_MAX_TOKENS)
             return await markets.lookup(llm, question, MARKET_SOURCES)
         except Exception as e:  # optional step: never lose the question because of it
             logger.warning(f"Market lookup failed for {question.page_url}: {str(e)[:200]}")
@@ -277,7 +295,7 @@ class Study9Bot(FallTemplateBot2026):
             research=(research or "")[:12000],
         )
         try:
-            out = await _llm(model).invoke(prompt)
+            out = await _llm(model, SHORT_MAX_TOKENS).invoke(prompt)
             return out.strip() if out and out.strip() else None
         except Exception as e:  # never lose the question because of this optional step
             logger.warning(f"Resolution check failed for {question.page_url}: {str(e)[:200]}")
@@ -321,7 +339,7 @@ def build_bot(publish: bool) -> Study9Bot:
         extra_metadata_in_explanation=True,
         required_successful_predictions=REQUIRED_SUCCESS_RATIO,
         llms={
-            "default": _llm(FORECAST_MODELS[0]),
+            "default": _llm(FORECAST_MODELS[0], FORECAST_MAX_TOKENS),
             "summarizer": helper,
             "researcher": researcher,
             "parser": helper,
