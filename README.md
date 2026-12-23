@@ -27,7 +27,7 @@
 
 ### 시간 제한
 - 문항은 **무작위 시각에 열리고 약 3시간 동안만** 열려 있음. 여러 문항이 동시에 열릴 수 있음(보통 5개 이하, 많으면 10개).
-- 그래서 PC 와 무관하게 **GitHub Actions 가 30분마다 자동 실행**하도록 해 두었음(아래 4장).
+- 그래서 PC 와 무관하게 **GitHub Actions 에서 30분마다 실행**해야 함. 단, GitHub 자체 예약은 믿을 수 없음(2026-12-22~23 실측: 58시간 동안 5회, 간격 최대 7.7시간) → **외부 타이머가 깨우는 방식**을 씀(아래 '외부 타이머').
 
 ---
 
@@ -61,7 +61,7 @@
 
 | 항목 | 방식 |
 |---|---|
-| LLM 사용료 | OpenAI·Anthropic·Google 이 기부한 크레딧을 **Metaculus 가 OpenRouter 키 형태로 지급**. [참가 신청서](https://forms.gle/aQdYMq9Pisrf1v7d8) 첫 부분(필수 3문항)을 작성하면 크레딧 신청도 같이 됨. 상시 접수, 시즌마다 다시 신청 |
+| LLM 사용료 | OpenAI·Anthropic·Google 이 기부한 크레딧을 **Metaculus 가 OpenRouter 키 형태로 지급**. [참가 신청서](https://forms.gle/aQdYMq9Pisrf1v7d8) 첫 부분(필수 3문항)을 작성하면 크레딧 신청도 같이 됨. 가을 시즌 신청은 마감(12-24 확인), 다음 시즌 시작 몇 주 전 재개 예정. 참가 신청서는 **시즌마다 다시** 제출. 참가 안내에는 "MiniBench 에서 실력을 증명한 비상업 봇"에 지급한다고 적혀 있음 |
 | 금액 | 정해진 금액 공지 없음. 2026 가을부터 처음 약 **$100** 지급 후, **처음 참가한 MiniBench** 성적이 평균 이상이면 추가 지급(오픈소스 봇은 2.5배). 봇 운영비는 보통 문항당 $0.10~$3 |
 | 남은 크레딧 확인 | OpenRouter 키 정보의 `limit_remaining` 값(예: 90 = $90 남음) |
 | AskNews (뉴스 검색) | 등록된 봇 제작자는 **무료**(월 1,000회, 시즌 4,000회). 봇과 같은 이메일로 [AskNews](https://my.asknews.app) 가입 → contact@asknews.app 에 봇 이름·이메일·이름·LinkedIn·소속(개인) 보내기 → API 키 발급. 시즌마다 갱신 |
@@ -95,7 +95,7 @@
 | `bot.py` | 우리 봇(실행 진입점) |
 | `quant.py`, `markets.py` | 퀀트 모듈, 예측시장 조회 (각각 `python quant.py`, `python markets.py` 로 단독 시험) |
 | `main.py`, `bot_helpers.py`, `main_with_no_framework.py`, `integrations/` | 공식 템플릿 원본 |
-| `.github/workflows/run_bot_on_tournament.yaml` | 30분마다 자동 실행 |
+| `.github/workflows/run_bot_on_tournament.yaml` | 대회 예측 실행 (외부 타이머 30분마다 + GitHub 예약은 예비용) |
 | `.github/workflows/test_bot.yaml` | 수동 테스트(테스트 공간) |
 | `.github/workflows/review_bot.yaml` | (선택) 해결된 문항 성적 리뷰, 기본 꺼짐 |
 | `.env` | 내 PC 용 키 보관(**커밋 안 됨**, `.gitignore` 처리) |
@@ -112,7 +112,7 @@
 | 이름 | 기본값 | 설명 |
 |---|---|---|
 | `BOT_MODE` (GitHub 변수) | `minibench` | 자동 실행 모드. 1월 시즌 시작 시 `tournament` 로 변경 |
-| `BOT_ENABLED` (GitHub 변수) | (없음=켜짐) | `false` 면 자동 실행 정지 |
+| `BOT_ENABLED` (GitHub 변수) | (없음=켜짐) | `false` 면 예약·외부 타이머 실행 모두 정지 (사람이 직접 누른 실행만 됨) |
 | `SEASON_TOURNAMENT_ID` | forecasting-tools 기본값(현재 가을 33121) | **봄 시즌 ID 공지되면 입력** |
 | `FORECAST_MODELS` | 위 3개 모델 | 쉼표로 구분 |
 | `PREDICTIONS_PER_MODEL` | 1 | 모델당 예측 횟수 |
@@ -125,6 +125,12 @@
 | `RESOLUTION_CHECK_MODEL` | claude-sonnet-5.6 | 판정 기준 확인 단계 모델(`off`=끔). 질문당 약 2~3센트 |
 | `MC_SHARPEN_A` | 1.15 | 객관식 확률 보정 세기(1.0=끔). 과거 3시즌 모두 개선 |
 | `EXTREMIZE_K` | 1.15 | 예/아니오 확률 보정 세기(1.0=끔). 과거 3시즌 모두에서 1.15가 점수 개선. MiniBench 결과 보고 조정 |
+
+### 외부 타이머 (cron-job.org, 무료)
+- 30분마다 `POST https://api.github.com/repos/pajamasjun-oss/metaculus-bot/actions/workflows/run_bot_on_tournament.yaml/dispatches`
+- 본문: `{"ref":"main","inputs":{"source":"timer"}}`
+- 헤더: `Accept: application/vnd.github+json`, `Authorization: Bearer <GitHub 토큰>`
+- 토큰은 이 저장소 하나에 **Actions 쓰기** 권한만 준 fine-grained 토큰. 채팅·문서·커밋에 적지 말 것. 만료일이 지나면 봇이 멈추므로 날짜를 기록해 둘 것.
 
 ---
 
