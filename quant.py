@@ -121,7 +121,7 @@ def fetch_yahoo(symbol: str, end: date, years: int = 4) -> Series:
     lo = np.array([np.nan if v is None else v for v in q["low"]], dtype=float)
     ok = np.isfinite(c) & (c > 0)
     h = np.where(np.isfinite(h), h, c)
-    lo = np.where(np.isfinite(lo), lo, c)
+    lo = np.where(np.isfinite(lo) & (lo > 0), lo, c)  # Yahoo sometimes sends a low of 0
     s = Series(symbol, d[ok], c[ok], np.maximum(h[ok], c[ok]), np.minimum(lo[ok], c[ok]), dict(res["meta"]))
     s = _dedupe(s)
     _CACHE[key] = s
