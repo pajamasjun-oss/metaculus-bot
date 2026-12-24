@@ -140,7 +140,7 @@ TODAY: {today}
 RESEARCH COLLECTED SO FAR:
 {research}
 
-Write a short "resolution check" (max 220 words) with exactly these bullet points:
+Write a short "resolution check" (max 260 words) with exactly these bullet points:
 1. Resolves YES / the measured value is: restate in plain words exactly what must happen or what number is measured.
 2. Key details: threshold (number + unit, e.g. billion vs trillion, percent vs percentage points), inclusive/exclusive,
    deadline date and timezone, and the named resolution source.
@@ -149,7 +149,11 @@ Write a short "resolution check" (max 220 words) with exactly these bullet point
 4. Status quo: what happens if nothing changes before the deadline?
 5. Traps: anything easy to misread (already happened before the window? partial events? source lag or revisions?
    ambiguity Metaculus would likely resolve one way?).
-6. Missing info that would most change the answer.
+6. Easiest qualifying path: list any smaller, routine, procedural or technical event that would ALSO satisfy the
+   literal wording (a side clause in a document, a draft or partial step, a lesser-known actor on the allowed list),
+   and any literal condition that could fail even if the headline event happens. Report only paths the text really
+   allows; do not guess how likely they are. Say "none" if there are none.
+7. Missing info that would most change the answer.
 Be concrete and quote numbers. If the research contradicts itself, say so."""
 
 
