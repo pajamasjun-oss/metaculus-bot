@@ -255,16 +255,18 @@ class Study9Bot(FallTemplateBot2026):
             self._research_with_fallback(question), self._market_prices(question), self._read_sources(question))
         if direct:  # first, so the resolution check (which reads the start) always sees it
             research = direct + "\n\n## Web search summary\n" + research
-        if isinstance(question, NumericQuestion) and QUANT_MODEL.lower() not in ("off", "none", "0"):
+        is_binary = isinstance(question, BinaryQuestion)
+        if isinstance(question, (NumericQuestion, BinaryQuestion)) and QUANT_MODEL.lower() not in ("off", "none", "0"):
             try:
                 q = await quant.run_quant(GeneralLlm(QUANT_MODEL, temperature=0, timeout=120, allowed_tries=2,
-                                                    max_tokens=SHORT_MAX_TOKENS), question)
+                                                    max_tokens=SHORT_MAX_TOKENS), question, binary=is_binary)
             except Exception as e:
                 logger.warning(f"Quant module error for {question.page_url}: {str(e)[:200]}")
                 q = None
             if q:
                 spec, res = q
-                self._quant_results[question.id_of_question] = res
+                if not is_binary:  # yes/no: shown to the forecasters only, never blended into the number
+                    self._quant_results[question.id_of_question] = res
                 research += (
                     "\n\n## Quant model (statistical baseline from market data)\n"
                     + res.as_text(spec)

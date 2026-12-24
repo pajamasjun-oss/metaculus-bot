@@ -62,7 +62,7 @@ Schema:
   "dynamics": "log"|"diff",   # "diff" for yields, spreads and rates quoted in percent; "log" for prices
   "scale": 1.0                # multiply the series by this to get the question's unit (e.g. 100 if FRED gives a fraction)
 }}
-Notes:
+{binary}Notes:
 - "return" and "return_diff" are reported in PERCENT (e.g. 2.5 means +2.5%). return_diff = return(series) - return(series2).
 - For a return over a period "Mar 16 - Mar 27", start = last trading day BEFORE Mar 16 (its close is the base), end = Mar 27.
 - If the question says "to the open of day D", use end = the trading day before D.
@@ -71,6 +71,15 @@ gold futures GC=F; silver SI=F; copper HG=F; WTI crude futures CL=F; Brent futur
 Brent spot (EIA) fred DCOILBRENTEU; WTI spot fred DCOILWTICO; US 10Y yield fred DGS10; 2Y fred DGS2; 30Y fred DGS30;
 ICE BofA US High Yield OAS fred BAMLH0A0HYM2; IG OAS fred BAMLC0A0CM; bitcoin BTC-USD; ether ETH-USD;
 FX on Yahoo: "JPY=X" is JPY per USD, "EURUSD=X" is USD per EUR; stocks: their ticker (e.g. NVDA, AAPL, MSFT).
+"""
+
+
+# extra schema lines for yes/no questions such as "Will X close above Y on D?"
+BINARY_SPEC = """This is a YES/NO question. Add two more keys:
+  "threshold": number,         # in the same unit as the statistic (percent for returns)
+  "op": ">"|">="|"<"|"<="      # YES if statistic <op> threshold
+"Will it touch/exceed Y at any time" = statistic max (or min for falling below). For "will it rise from day A to day B"
+use return with threshold 0. Set "applicable": false if YES needs anything else as well.
 """
 
 
@@ -193,6 +202,18 @@ def business_days(a: date, b: date) -> np.ndarray:
     return days[np.is_busday(days)]
 
 
+def trading_days(dates: np.ndarray, a: date, b: date) -> np.ndarray:
+    """Future days on which this series moves: every day for crypto (it has weekend prices), else business days."""
+    if len(dates) and np.mean(~np.is_busday(dates[-60:])) > 0.1 and b >= a:
+        return np.arange(_to_dt64(a), _to_dt64(b) + 1, dtype="datetime64[D]")
+    return business_days(a, b)
+
+
+# Pull back to the 3-year median, per trading day (log scale). Only the VIX: picked on 2020-2023, checked on
+# 2024-2026 (analysis/practice_quant_fix.py). Prices, FX and yields stay a random walk.
+MEAN_REVERSION = {"^VIX": 0.03}
+
+
 @dataclass
 class QuantResult:
     percentiles: dict
@@ -202,6 +223,7 @@ class QuantResult:
     n_steps: int
     note: str
     samples: np.ndarray | None = None
+    prob_yes: float | None = None  # yes/no questions only
 
     def as_text(self, spec: dict) -> str:
         unit = "% (percent)" if spec["statistic"] in ("return", "return_diff") else "(question units)"
@@ -212,7 +234,10 @@ class QuantResult:
             f"(start={spec.get('start')}, end={spec['end']}, intraday={spec.get('intraday', False)}) {unit}\n"
             f"Latest data point: {_fmt(self.last_value)} on {self.last_date}. "
             f"Trading days simulated: {self.n_steps}. Current daily vol: {self.sigma_daily:.4g} ({'abs' if spec.get('dynamics')=='diff' else 'log'}).\n"
-            f"Percentiles: {ps}\n{self.note}"
+            f"Percentiles: {ps}\n"
+            + (f"Simulated probability of YES (statistic {spec['op']} {spec['threshold']}): {self.prob_yes:.1%}\n"
+               if self.prob_yes is not None else "")
+            + self.note
         )
 
 
@@ -256,14 +281,14 @@ def simulate(spec: dict, as_of: date, n: int = 20000, seed: int = 7, window: int
         r, hx, lx = _moves(a, dyn)
         vol, ewma_now = _ewma_vol(r)
         long_run = float(np.std(r[-250:]))
-        w = 0.6 if len(business_days(as_of, end)) <= 15 else 0.35
+        w = 0.6 if len(business_days(as_of, end)) <= 15 else 0.35  # practice run 2026-12-24: near-optimal
         sig_now.append(math.sqrt(w * ewma_now**2 + (1 - w) * long_run**2))
         z = r / vol
         zs.append(z - z.mean())  # no drift: future moves are centred (martingale)
         hxs.append(hx / vol)
         lxs.append(lx / vol)
 
-    steps = business_days(as_of, end)
+    steps = trading_days(aligned[0].dates, as_of, end)
     K = len(steps)
     idx = rng.integers(0, len(zs[0]), size=(n, max(K, 1)))
     vol_mult = np.exp(rng.normal(0, 0.2, size=(n, 1)))  # volatility-regime uncertainty
@@ -277,6 +302,13 @@ def simulate(spec: dict, as_of: date, n: int = 20000, seed: int = 7, window: int
             lv = last + np.cumsum(z, axis=1)
             return lv, lv, lv
         lp = math.log(last) + np.cumsum(z, axis=1)
+        theta = MEAN_REVERSION.get(hist[i].name, 0.0)
+        if theta:
+            mu = float(np.median(np.log(aligned[i].close)))
+            gap = np.full(n, math.log(last) - mu)
+            for t in range(K):
+                gap = gap * (1 - theta) + z[:, t]
+                lp[:, t] = mu + gap
         hi = lp + hxs[i][idx[:, :K]] * sig_now[i] * vol_mult
         lo = lp + lxs[i][idx[:, :K]] * sig_now[i] * vol_mult
         return np.exp(lp), np.exp(hi), np.exp(lo)
@@ -371,16 +403,28 @@ def validate_spec(spec: dict) -> dict:
     return spec
 
 
-async def build_spec(llm, title: str, criteria: str, fine_print: str, unit: str, today: date) -> dict:
+async def build_spec(llm, title: str, criteria: str, fine_print: str, unit: str, today: date,
+                     binary: bool = False) -> dict:
     prompt = SPEC_PROMPT.format(
         today=today.isoformat(), title=title, criteria=(criteria or "(none)")[:3000],
         fine_print=(fine_print or "(none)")[:2000], unit=unit or "(none)",
+        binary=BINARY_SPEC if binary else "",
     )
     out = await llm.invoke(prompt)
-    return validate_spec(parse_json(out))
+    spec = validate_spec(parse_json(out))
+    if binary:
+        spec["threshold"] = float(spec["threshold"])
+        if spec.get("op") not in (">", ">=", "<", "<="):
+            raise ValueError(f"bad op {spec.get('op')}")
+    return spec
 
 
-async def run_quant(llm, question, today: date | None = None):
+def prob_yes(samples: np.ndarray, op: str, threshold: float) -> float:
+    hit = {">": samples > threshold, ">=": samples >= threshold, "<": samples < threshold, "<=": samples <= threshold}[op]
+    return float(np.clip(hit.mean(), 0.01, 0.99))
+
+
+async def run_quant(llm, question, today: date | None = None, binary: bool = False):
     """Return (spec, QuantResult) for a market question, or None if not applicable / failed."""
     title = question.question_text or ""
     text = " ".join([title, getattr(question, "resolution_criteria", "") or ""])
@@ -390,9 +434,14 @@ async def run_quant(llm, question, today: date | None = None):
     try:
         spec = await build_spec(
             llm, title, getattr(question, "resolution_criteria", ""), getattr(question, "fine_print", ""),
-            getattr(question, "unit_of_measure", ""), today,
+            getattr(question, "unit_of_measure", ""), today, binary,
         )
         res = simulate(spec, today)
+        if binary:
+            med, y = res.percentiles[50], spec["threshold"]
+            if spec["statistic"] in ("level_at", "max", "min") and not 0.2 < (y / med if med else 0) < 5:
+                raise ValueError(f"threshold {y} far from current level {med:.4g}: unit or series mismatch")
+            res.prob_yes = prob_yes(res.samples, spec["op"], y)
     except Exception as e:
         logger.info(f"Quant module skipped for {getattr(question, 'page_url', '')}: {str(e)[:200]}")
         return None
