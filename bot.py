@@ -50,6 +50,7 @@ from forecasting_tools import (  # noqa: E402
 from main import FallTemplateBot2026  # noqa: E402
 import markets  # noqa: E402
 import quant  # noqa: E402  (main.py only runs its script under __main__)
+import sources  # noqa: E402
 
 logger = logging.getLogger("study9bot")
 
@@ -167,6 +168,9 @@ QUANT_WEIGHT = float(_env("QUANT_WEIGHT", "0.5"))  # share of the quant CDF in t
 # research text (not blended into the numbers). About 1 in 5 past bot questions had such a market
 # (docs/analysis-2026-12-22.md section 11). Cost: 3 small Haiku calls per question.
 MARKETS_MODEL = _env("MARKETS_MODEL", "openrouter/anthropic/claude-haiku-5.5")  # "off" disables the lookup
+# Source reader (sources.py): opens the pages named in the question and copies facts, each with a quote
+# that code verifies on the page. "off" disables.
+SOURCES_MODEL = _env("SOURCES_MODEL", "openrouter/anthropic/claude-haiku-5.5")
 MARKET_SOURCES = tuple(x.strip() for x in _env("MARKET_SOURCES", "kalshi,manifold").split(",") if x.strip())
 
 
@@ -247,7 +251,10 @@ class Study9Bot(FallTemplateBot2026):
         return aggregate
 
     async def run_research(self, question):  # type: ignore[override]
-        research, market = await asyncio.gather(self._research_with_fallback(question), self._market_prices(question))
+        research, market, direct = await asyncio.gather(
+            self._research_with_fallback(question), self._market_prices(question), self._read_sources(question))
+        if direct:  # first, so the resolution check (which reads the start) always sees it
+            research = direct + "\n\n## Web search summary\n" + research
         if isinstance(question, NumericQuestion) and QUANT_MODEL.lower() not in ("off", "none", "0"):
             try:
                 q = await quant.run_quant(GeneralLlm(QUANT_MODEL, temperature=0, timeout=120, allowed_tries=2,
@@ -279,6 +286,16 @@ class Study9Bot(FallTemplateBot2026):
             return await markets.lookup(llm, question, MARKET_SOURCES)
         except Exception as e:  # optional step: never lose the question because of it
             logger.warning(f"Market lookup failed for {question.page_url}: {str(e)[:200]}")
+            return None
+
+    async def _read_sources(self, question) -> str | None:
+        if SOURCES_MODEL.lower() in ("off", "none", "0"):
+            return None
+        try:
+            llm = GeneralLlm(SOURCES_MODEL, temperature=0, timeout=90, allowed_tries=2, max_tokens=SHORT_MAX_TOKENS)
+            return await sources.read_sources(llm, question)
+        except Exception as e:  # optional step: never lose the question because of it
+            logger.warning(f"Source reader failed for {question.page_url}: {str(e)[:200]}")
             return None
 
     async def _resolution_check(self, question, research: str) -> str | None:

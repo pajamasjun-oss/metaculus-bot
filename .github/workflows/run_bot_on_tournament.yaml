@@ -62,6 +62,7 @@ jobs:
           QUANT_WEIGHT: ${{ vars.QUANT_WEIGHT }}
           MARKETS_MODEL: ${{ vars.MARKETS_MODEL }}
           MARKET_SOURCES: ${{ vars.MARKET_SOURCES }}
+          SOURCES_MODEL: ${{ vars.SOURCES_MODEL }}
           FORECAST_MAX_TOKENS: ${{ vars.FORECAST_MAX_TOKENS }}
           QUESTION_CONCURRENCY: ${{ vars.QUESTION_CONCURRENCY }}
       - name: Upload forecast reports (logs)

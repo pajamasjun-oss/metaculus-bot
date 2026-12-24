@@ -81,6 +81,7 @@
    - 개별 예측의 60% 이상이 성공해야만 제출. 아니면 **그 문항은 제출하지 않음**(이상한 값 제출 방지).
    - 확률은 1%~99% 로 제한(템플릿 기본).
    - **퀀트 모듈**(`quant.py`): 주가·지수·선물·환율·금리·스프레드·VIX 질문이면 무료 시세(Yahoo, FRED)로 과거 일별 움직임을 2만 번 재조합해 목표일 값의 분포를 계산 → 조사 자료에 붙이고, 최종 제출 분포에 50% 섞음. 과거 37문제 백테스트: 단독으로 봇 100여 개 중간값과 동급, 50:50 혼합이 가장 좋음.
+   - **원본 직접 읽기**(`sources.py`): 문제에 적힌 출처(통계표·발표문·PDF)를 열어 핵심 사실과 인용문을 뽑음. 인용문이 원문에 실제로 있는지 코드로 확인하고 없으면 버림. 접속 차단·robots.txt 는 우회하지 않음. 무료 연습(2026-12-24): 서로 다른 사이트의 약 2/3 를 읽음(처음 보는 110곳 중 67%). 점수 효과는 아직 측정 전.
    - **예측시장 조회**(`markets.py`): 질문마다 Kalshi(실제 돈)·Manifold(가짜 돈)에서 같은 사건의 열린 시장을 찾아 가격·거래량·판정 규칙을 조사 자료에 붙임. 과거 봇 질문의 약 19%에 쓸 수 있는 시장이 있었음([분석 11장](docs/analysis-2026-12-22.md)). Polymarket 은 한국 접속 차단이라 쓰지 않음.
    - **판정 기준 확인 단계**: 자료 조사 후, 예측 전에 별도 AI가 판정 기준(기준 숫자·단위·마감일·출처)과 최신 값·현상 유지 시 결과·함정을 정리해 조사 자료 끝에 붙임 → 모든 예측 AI가 같이 봄.
    - **확률 보정(극단화)**: 예/아니오 질문은 3개 모델 중간값을 양 끝 쪽으로 약하게 밀어서 제출(`EXTREMIZE_K=1.15`, 예: 20%→17%, 80%→83%). 근거: [과거 질문 분석](docs/analysis-2026-12-22.md).
@@ -93,7 +94,7 @@
 | 파일 | 역할 |
 |---|---|
 | `bot.py` | 우리 봇(실행 진입점) |
-| `quant.py`, `markets.py` | 퀀트 모듈, 예측시장 조회 (각각 `python quant.py`, `python markets.py` 로 단독 시험) |
+| `quant.py`, `markets.py`, `sources.py` | 퀀트 모듈, 예측시장 조회, 원본 읽기 (`python quant.py`, `python markets.py`, `python sources.py 주소` 로 단독 시험) |
 | `main.py`, `bot_helpers.py`, `main_with_no_framework.py`, `integrations/` | 공식 템플릿 원본 |
 | `.github/workflows/run_bot_on_tournament.yaml` | 대회 예측 실행 (예비용: GitHub 예약은 몇 시간에 한 번만 돎) |
 | `.github/workflows/test_bot.yaml` | 수동 테스트(테스트 공간) |
@@ -118,6 +119,7 @@
 | `PREDICTIONS_PER_MODEL` | 1 | 모델당 예측 횟수 |
 | `QUANT_MODEL` | claude-sonnet-5.6 | 퀀트 모듈이 질문을 해석할 모델(`off`=끔) |
 | `QUANT_WEIGHT` | 0.5 | 숫자 질문 제출 분포에서 퀀트 결과 비중 |
+| `SOURCES_MODEL` | claude-haiku-5.5 | 원본 직접 읽기 모델(`off`=끔) |
 | `MARKETS_MODEL` | claude-haiku-5.5 | 예측시장 조회 모델(`off`=끔). 질문당 약 1원 |
 | `MARKET_SOURCES` | `kalshi,manifold` | 조회할 예측시장 |
 | `FORECAST_MAX_TOKENS` | 24000 | 예측 AI 답변 길이 상한(OpenRouter 미리 잡는 금액 제한). 측정 최대 약 1.1만 |
