@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import itertools
+import json
 import logging
 import math
 import os
@@ -451,6 +452,26 @@ def write_github_summary(mode: str, publish: bool, results: list) -> None:
             f.write(text)
 
 
+def write_run_status(results: list) -> None:
+    """Small result file for scheduled_run.py (failure alerts). Only written when RUN_STATUS_FILE is set."""
+    path = os.getenv("RUN_STATUS_FILE")
+    if not path:
+        return
+    ok = [r for r in results if isinstance(r, ForecastReport)]
+    bad = [r for r in results if not isinstance(r, ForecastReport)]
+    status = {
+        "ok": len(ok),
+        "failed": len(bad),
+        "no_research": sum("No research is available for this question" in (r.explanation or "") for r in ok),
+        "partial": sum(bool(r.errors) for r in ok),  # submitted, but some model or step failed
+        "error": str(bad[0])[:200] if bad else "",
+    }
+    try:
+        Path(path).write_text(json.dumps(status), encoding="utf-8")
+    except OSError as e:
+        logger.warning(f"Could not write run status: {e}")
+
+
 def preflight() -> bool:
     """Check both keys before doing any work. Never prints the key values."""
     import requests
@@ -515,6 +536,7 @@ def main() -> int:
         return 1
     results =asyncio.run(run(args.mode, publish, args.max_questions))
     write_github_summary(args.mode, publish, results)
+    write_run_status(results)
     try:
         print_run_summary_banner(results, will_publish=publish, tournament_url=None)
     except Exception:

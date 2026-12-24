@@ -119,7 +119,7 @@
 | `PREDICTIONS_PER_MODEL` | 1 | 모델당 예측 횟수 |
 | `QUANT_MODEL` | claude-sonnet-5.6 | 퀀트 모듈이 질문을 해석할 모델(`off`=끔) |
 | `QUANT_WEIGHT` | 0.5 | 숫자 질문 제출 분포에서 퀀트 결과 비중 |
-| `SOURCES_MODEL` | claude-sonnet-5.6 | 원본 직접 읽기 모델(`off`=끔). 질문당 약 $0.05 |
+| `SOURCES_MODEL` | claude-sonnet-5.6 | 원본 직접 읽기 모델(`off`=끔). 날짜가 있는 목록은 월별·일별 건수를 코드로 세어 함께 보여줌. 질문당 약 $0.05 |
 | `GEMINI_EFFORT` | low | Gemini 의 생각하는 양(low/medium/high, off=모델 기본값). off 로 두면 비용의 약 절반을 차지 |
 | `MARKETS_MODEL` | claude-haiku-5.5 | 예측시장 조회 모델(`off`=끔). 질문당 약 1원 |
 | `MARKET_SOURCES` | `kalshi,manifold` | 조회할 예측시장 |
@@ -132,6 +132,7 @@
 ### PC 자동 실행 (주 실행)
 - Windows 작업 스케줄러의 **`MetaculusBot`** 작업이 30분마다(매시 08·38분) `scheduled_run.py` 를 창 없이 실행. 기본 `minibench`, `.env` 의 `BOT_MODE` 로 변경.
 - 기록: `logs/local_날짜.log` (60일 보관)
+- **고장 알림**(`alerts.py`): 제출 실패, 조사 실패, 시간 초과, 시작 실패 2회 연속, 잔액 $5 이하, 2시간 이상 실행 공백이면 Windows 알림을 띄우고 `logs/ALERTS.log` 에 기록. 같은 알림은 6시간에 한 번. PC 가 꺼져 있는 동안에는 알릴 수 없음(다시 켜진 뒤 알림). 시험: `python alerts.py`
 - 켜기: `Enable-ScheduledTask MetaculusBot` / 끄기: `Disable-ScheduledTask MetaculusBot` (또는 이 폴더에 `PAUSE` 파일 만들기)
 - Windows 에 **로그인된 상태**에서만 돎(화면 꺼짐·잠금은 괜찮음). 재부팅 후에는 로그인해야 다시 시작.
 - GitHub 의 `BOT_ENABLED=false` 는 PC 실행을 멈추지 **않음**.

@@ -14,6 +14,7 @@ Free check of the page reading alone:  python sources.py URL [URL ...]
 from __future__ import annotations
 
 import asyncio
+import csv
 import io
 import ipaddress
 import json
@@ -24,7 +25,7 @@ import sys
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
@@ -60,6 +61,7 @@ class Page:
     title: str = ""
     links: list[tuple[str, str]] = field(default_factory=list)
     note: str = ""
+    counts: str = ""  # entries per month/day, counted by code over the whole page
 
 
 # ---------------------------------------------------------------- download
@@ -178,10 +180,13 @@ def _parse(url: str, kind: str, body: bytes, charset: str | None) -> Page:
         return Page(url, "ok" if len(text) > 200 else "empty", _tidy(text), "PDF document")
     if "csv" in kind or path.endswith(".csv"):
         rows = _decode(body, charset).splitlines()
+        table = list(csv.reader(rows))
+        counts = count_dates(table[1:], table[0], url) if len(table) > 20 else ""
         cut = rows if len(rows) <= 90 else rows[:5] + ["... (older rows left out) ..."] + rows[-80:]
-        return Page(url, "ok", "\n".join(cut), "CSV data")
+        return Page(url, "ok", "\n".join(cut), "CSV data", counts=counts)
     if "json" in kind or "text/plain" in kind or path.endswith(".txt"):
-        return Page(url, "ok", _decode(body, charset)[:400_000], "data")
+        raw = _decode(body, charset)
+        return Page(url, "ok", raw[:400_000], "data", counts=_json_counts(raw, url))
     if "html" not in kind and "xml" not in kind and b"<html" not in body[:2000].lower():
         return Page(url, "type", note=kind[:60])
     return _html(url, _decode(body, charset))
@@ -214,6 +219,12 @@ def _html(url: str, raw: str) -> Page:
         cells = [c.get_text(" ", strip=True) for c in tr.find_all(["td", "th"], recursive=False)]
         if cells and not tr.find("table"):
             tr.replace_with(soup.new_string("\n" + " | ".join(cells) + "\n"))
+    rows = [[c.strip() for c in ln.split(" | ")] for ln in soup.get_text("\n").splitlines() if " | " in ln]
+    widths = Counter(len(r) for r in rows)
+    counts = ""
+    if widths:
+        w = widths.most_common(1)[0][0]
+        counts = count_dates([r for r in rows if len(r) == w], [f"table column {i + 1}" for i in range(w)], url, partial=True)
     main = soup.find("main") or soup.find("article")
     text = _tidy(main.get_text("\n")) if main else ""
     if len(text) < 1500:
@@ -222,7 +233,64 @@ def _html(url: str, raw: str) -> Page:
         text += "\n" + extra
     if date:
         text = f"(page date: {date})\n{text}"
-    return Page(url, "ok", text, title, links)
+    return Page(url, "ok", text, title, links, counts=counts)
+
+
+_FORMATS = ("%Y-%m-%d", "%B %d, %Y", "%b %d, %Y", "%b. %d, %Y", "%d %B %Y", "%d %b %Y")
+
+
+def _date(v, us: bool) -> date | None:
+    v = str(v).strip()
+    if re.match(r"\d{4}-\d\d-\d\d", v):
+        v = v[:10]
+    if not 6 <= len(v) <= 20:
+        return None
+    for f in _FORMATS + (("%m/%d/%Y", "%m/%d/%y") if us else ()):  # 3/4/26 is only clear on US government sites
+        try:
+            return datetime.strptime(v, f).date()
+        except ValueError:
+            pass
+    return None
+
+
+def count_dates(rows: list, names: list, url: str, partial: bool = False) -> str:
+    """How many entries fall in each month/day, for lists of dated events (not one-value-per-day series)."""
+    us = (urlparse(url).hostname or "").endswith((".gov", ".mil"))
+    out = []
+    for i, name in enumerate(names[:40]):
+        ds = [d for d in (_date(r[i], us) for r in rows if i < len(r)) if d and d.year > 1950]
+        if len(ds) < 3 or len(ds) < 0.6 * len(rows):
+            continue
+        months = Counter(d.strftime("%Y-%m") for d in ds)
+        if len(ds) > 20 and len(set(ds)) == len(ds) and len(set(list(months.values())[1:-1])) <= 2:
+            continue  # regular series such as one value per month
+        u = sorted(set(ds))
+        if len(ds) > 20 and len(u) == len(ds) and sorted((b - a).days for a, b in zip(u, u[1:]))[len(u) // 2] <= 1:
+            continue  # daily series (prices, rates)
+        days = Counter(ds)
+        last_m = sorted(months)[-15:]
+        last_d = sorted(days)[-12:]
+        out.append(f"'{name}': {len(ds)} dated entries, {min(ds)} to {max(ds)}. Per month: "
+                   + ", ".join(f"{m}: {months[m]}" for m in last_m)
+                   + ". Latest days: " + ", ".join(f"{d}: {days[d]}" for d in last_d))
+    if not out:
+        return ""
+    note = "this page may show only part of the list" if partial else "the full file was counted"
+    return (f"COUNTS MADE BY CODE ({note}; months without entries are not listed; the latest month may be incomplete)\n"
+            + "\n".join(out[:3]))
+
+
+def _json_counts(raw: str, url: str) -> str:
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return ""
+    lists = [data] if isinstance(data, list) else [v for v in data.values() if isinstance(v, list)] if isinstance(data, dict) else []
+    rows = max(lists, key=len, default=[])
+    if len(rows) < 3 or not all(isinstance(r, dict) for r in rows):
+        return ""
+    keys = [k for k, v in rows[0].items() if isinstance(v, (str, int))]
+    return count_dates([[r.get(k, "") for k in keys] for r in rows], keys, url)
 
 
 def _embedded(soup) -> str:
@@ -355,6 +423,7 @@ Answer with JSON only:
 - Up to 8 facts, most decisive first: latest value and its date, recent history, scheduled dates, official status, thresholds.
 - Each quote must be copied character for character from ONE place on that page (8 to 200 characters) and contain the number or
   status you report.
+- Lines under COUNTS MADE BY CODE are exact; use them for "how many" questions and quote the part you use.
 - Report a fact only if it bears on this question. An empty list is a good answer when the pages do not help.
 - open_next: up to {clicks} links that very likely hold the deciding number or document. Otherwise an empty list."""
 
@@ -415,7 +484,7 @@ async def _read(llm, question) -> str | None:
                 break
             shown, blocks, offered = [], [], set()
             for i, p in enumerate(good, 1):
-                text = relevant(p.text, query)
+                text = (p.counts + "\n\n" if p.counts else "") + relevant(p.text, query)
                 shown.append(text)
                 near = _near_links(p, query) if depth == 0 else []
                 offered |= {u for _, u in near}
@@ -455,7 +524,7 @@ async def _demo(urls: list[str]) -> None:
     async with httpx.AsyncClient(headers=HEADERS, timeout=20) as client:
         for p in await asyncio.gather(*(fetch(client, u) for u in urls)):
             print(f"\n[{p.status}] {p.url} {p.note}\n  {p.title[:100]} | {len(p.text)} chars, {len(p.links)} links\n  "
-                  + p.text[:500].replace("\n", " / "))
+                  + p.counts + "\n  " + p.text[:500].replace("\n", " / "))
 
 
 if __name__ == "__main__":
