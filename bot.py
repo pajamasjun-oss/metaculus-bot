@@ -170,7 +170,7 @@ QUANT_WEIGHT = float(_env("QUANT_WEIGHT", "0.5"))  # share of the quant CDF in t
 MARKETS_MODEL = _env("MARKETS_MODEL", "openrouter/anthropic/claude-haiku-5.5")  # "off" disables the lookup
 # Source reader (sources.py): opens the pages named in the question and copies facts, each with a quote
 # that code verifies on the page. "off" disables.
-SOURCES_MODEL = _env("SOURCES_MODEL", "openrouter/anthropic/claude-haiku-5.5")
+SOURCES_MODEL = _env("SOURCES_MODEL", "openrouter/anthropic/claude-sonnet-5.6")  # Haiku missed the newest Fed statement
 MARKET_SOURCES = tuple(x.strip() for x in _env("MARKET_SOURCES", "kalshi,manifold").split(",") if x.strip())
 
 
@@ -179,6 +179,9 @@ MARKET_SOURCES = tuple(x.strip() for x in _env("MARKET_SOURCES", "kalshi,manifol
 # 2026-12-23 with ~$4.6 left; uncapped, one Gemini 4 Neon request alone reserves ~$14). Measured outputs on
 # template prompts: 0.2k-1.6k tokens, Gemini on a numeric question 10.8k (mostly thinking) -> 24k leaves room.
 FORECAST_MAX_TOKENS = int(_env("FORECAST_MAX_TOKENS", "24000"))
+# Gemini 4 Neon thinks long at $15/M output: about half of all cost at its default. "low" gave nearly the
+# same percentiles for ~$0.06 instead of ~$0.07-0.30 (2026-12-24, one question). "off" = model default.
+GEMINI_EFFORT = _env("GEMINI_EFFORT", "low").lower()
 HELPER_MAX_TOKENS = 8000  # research, parser, summarizer, fallback research
 SHORT_MAX_TOKENS = 6000  # resolution check, quant spec, market lookup
 # Questions forecast at the same time (each runs 3 forecasters at once). Past seasons opened at most
@@ -187,7 +190,10 @@ QUESTION_CONCURRENCY = max(1, int(_env("QUESTION_CONCURRENCY", "2")))
 
 
 def _llm(model: str, max_tokens: int = HELPER_MAX_TOKENS) -> GeneralLlm:
-    return GeneralLlm(model=model, timeout=180, allowed_tries=3, max_tokens=max_tokens)
+    extra = {}
+    if "gemini" in model and GEMINI_EFFORT != "off":
+        extra["extra_body"] = {"reasoning": {"effort": GEMINI_EFFORT}}
+    return GeneralLlm(model=model, timeout=180, allowed_tries=3, max_tokens=max_tokens, **extra)
 
 
 class Study9Bot(FallTemplateBot2026):

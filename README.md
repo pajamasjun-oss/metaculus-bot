@@ -119,7 +119,8 @@
 | `PREDICTIONS_PER_MODEL` | 1 | 모델당 예측 횟수 |
 | `QUANT_MODEL` | claude-sonnet-5.6 | 퀀트 모듈이 질문을 해석할 모델(`off`=끔) |
 | `QUANT_WEIGHT` | 0.5 | 숫자 질문 제출 분포에서 퀀트 결과 비중 |
-| `SOURCES_MODEL` | claude-haiku-5.5 | 원본 직접 읽기 모델(`off`=끔) |
+| `SOURCES_MODEL` | claude-sonnet-5.6 | 원본 직접 읽기 모델(`off`=끔). 질문당 약 $0.05 |
+| `GEMINI_EFFORT` | low | Gemini 의 생각하는 양(low/medium/high, off=모델 기본값). off 로 두면 비용의 약 절반을 차지 |
 | `MARKETS_MODEL` | claude-haiku-5.5 | 예측시장 조회 모델(`off`=끔). 질문당 약 1원 |
 | `MARKET_SOURCES` | `kalshi,manifold` | 조회할 예측시장 |
 | `FORECAST_MAX_TOKENS` | 24000 | 예측 AI 답변 길이 상한(OpenRouter 미리 잡는 금액 제한). 측정 최대 약 1.1만 |
