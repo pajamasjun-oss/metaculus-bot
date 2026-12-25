@@ -153,7 +153,7 @@
 - Windows 작업 스케줄러의 **`MetaculusBot`** 작업이 30분마다(매시 08·38분) `scheduled_run.py` 를 창 없이 실행. 기본 `minibench`, `.env` 의 `BOT_MODE` 로 변경.
 - 기록: `logs/local_날짜.log` (60일 보관)
 - **고장 알림**(`alerts.py`): 제출 실패, 조사 실패, 시간 초과, 시작 실패 2회 연속, 잔액 $5 이하, 2시간 이상 실행 공백이면 화면에 안내 창을 띄우고(방해 금지 모드에서도 보임) `logs/ALERTS.log` 에 기록. 같은 알림은 6시간에 한 번. PC 가 꺼져 있는 동안에는 알릴 수 없음(다시 켜진 뒤 알림). 시험: `python alerts.py`
-- **자동 시작**: `MINIBENCH_START_AFTER`(기본 2026-12-20) 이후에 시작한 MiniBench 라운드에만 참가. 그 전 라운드면 아무것도 하지 않고 끝남. 라운드 정보를 못 읽으면 예측하지 않음.
+- **자동 시작**: `MINIBENCH_START_AFTER`(기본 2027-04-01, [2027년 계획](docs/plan-2027.md)) 이후에 시작한 MiniBench 라운드에만 참가. 그 전 라운드면 아무것도 하지 않고 끝남. 라운드 정보를 못 읽으면 예측하지 않음.
 - **예비(GitHub)**: 타이머 실행은 열린 지 60분 넘은 문제만 맡음(`MIN_OPEN_MINUTES`). PC 와 같은 문제에 비용을 두 번 쓰지 않기 위함.
 - 켜기: `Enable-ScheduledTask MetaculusBot` / 끄기: `Disable-ScheduledTask MetaculusBot` (또는 이 폴더에 `PAUSE` 파일 만들기)
 - Windows 에 **로그인된 상태**에서만 돎(화면 꺼짐·잠금은 괜찮음). 재부팅 후에는 로그인해야 다시 시작.

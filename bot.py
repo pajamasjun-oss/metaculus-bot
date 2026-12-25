@@ -97,8 +97,8 @@ REQUIRED_SUCCESS_RATIO = float(_env("REQUIRED_SUCCESS_RATIO", "0.6" if len(FOREC
 SEASON_TOURNAMENT_ID = _env("SEASON_TOURNAMENT_ID", str(MetaculusClient.CURRENT_AI_COMPETITION_ID))
 MINIBENCH_ID = _env("MINIBENCH_ID", MetaculusClient.CURRENT_MINIBENCH_ID)
 # Auto start: MiniBench rounds that started before this day are never forecast. Credits are judged on the FIRST round a
-# bot maker enters, so the round of 2026-12-14 must stay untouched; the next one is expected on 2026-12-28.
-MINIBENCH_START_AFTER = _env("MINIBENCH_START_AFTER", "2026-12-20")
+# bot maker enters, so no earlier round may be touched.
+MINIBENCH_START_AFTER = _env("MINIBENCH_START_AFTER", "2027-04-01")  # first entry planned for 2027-04-05 (docs/plan-2027.md)
 # Backup runner (GitHub timer) only takes questions open at least this long, so it does not pay twice for the PC's work.
 MIN_OPEN_MINUTES = int(_env("MIN_OPEN_MINUTES", "0"))
 REPORTS_DIR = Path(_env("REPORTS_DIR", "reports"))
