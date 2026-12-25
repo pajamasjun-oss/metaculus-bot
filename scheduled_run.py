@@ -4,7 +4,7 @@
     .venv\\Scripts\\pythonw.exe scheduled_run.py --mode seasonal      other bot.py arguments pass through
 
 Output goes to logs/local_YYYY-MM-DD.log. Mode: arguments > BOT_MODE in .env > minibench.
-Problems (failed questions, crashes, low balance) show a Windows notification, see alerts.py.
+Problems (failed questions, crashes, low balance) show a message window, see alerts.py.
 Pause: disable the task, or create a file named PAUSE in this folder.
 """
 

@@ -1,18 +1,17 @@
-"""Failure alerts for the PC runner: decides what is wrong after each run and shows a Windows notification.
+"""Failure alerts for the PC runner: decides what is wrong after each run and shows a message window.
 
-    .venv\\Scripts\\python.exe alerts.py        shows a test notification
+    .venv\\Scripts\\python.exe alerts.py        shows a test window
 
 Every alert is also written to logs/ALERTS.log. State (repeat limits, streaks) is in logs/alert_state.json.
 Texts never contain keys or raw error messages.
 """
 
-import base64
+import ctypes
 import json
-import subprocess
 import time
+from ctypes import wintypes
 from datetime import datetime
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 LOGS = Path(__file__).resolve().parent / "logs"
 STATE = LOGS / "alert_state.json"
@@ -20,30 +19,19 @@ REPEAT_S = 6 * 3600  # the same alert at most once per 6 h
 LOW_USD, EMPTY_USD = 5.0, 1.0
 GAP_S, GAP_MAX_S = 2 * 3600, 48 * 3600  # runs are every 30 min; longer than 48 h = switched off on purpose
 
-APP_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
-_PS = """
-[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime] | Out-Null
-$x = New-Object Windows.Data.Xml.Dom.XmlDocument
-$x.LoadXml('%s')
-$t = New-Object Windows.UI.Notifications.ToastNotification $x
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('%s').Show($t)
-"""
-
 
 def notify(title: str, text: str) -> bool:
-    """Stays on screen until closed ("reminder" needs a button)."""
-    xml = (
-        '<toast scenario="reminder"><visual><binding template="ToastGeneric">'
-        f"<text>{escape(title)}</text><text>{escape(text)}</text></binding></visual>"
-        '<actions><action activationType="system" arguments="dismiss" content="확인"/></actions></toast>'
-    ).replace("'", "''")
-    script = "$ErrorActionPreference = 'Stop'\n" + _PS % (xml, APP_ID)
-    r = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode()],
-        capture_output=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    return r.returncode == 0
+    """Message window that stays until OK is pressed. Not a toast: those are hidden while "do not disturb" is on.
+    Windows itself owns the window, so the launcher does not wait and can exit."""
+    MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST = 0x30, 0x10000, 0x40000
+    CURRENT_SESSION = 0xFFFFFFFF
+    answer = wintypes.DWORD()
+    t, m = ctypes.create_unicode_buffer(title), ctypes.create_unicode_buffer(text)
+    send = ctypes.WinDLL("wtsapi32").WTSSendMessageW
+    send.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, wintypes.DWORD, wintypes.LPWSTR, wintypes.DWORD,
+                     wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL]
+    return bool(send(None, CURRENT_SESSION, t, ctypes.sizeof(t) - 2, m, ctypes.sizeof(m) - 2,
+                     MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST, 0, ctypes.byref(answer), False))
 
 
 def openrouter_balance(key: str) -> float | None:
@@ -111,7 +99,7 @@ def after_run(code: int, status_file: Path, key: str, timed_out: bool = False) -
     if due:
         shown = notify("메타큘러스 봇 알림", "\n".join(t for _, t in due))
         for k, t in due:
-            lines.append(f"ALERT {k}: {t}" + ("" if shown else " (notification could not be shown)"))
+            lines.append(f"ALERT {k}: {t}" + ("" if shown else " (window could not be shown)"))
         with open(LOGS / "ALERTS.log", "a", encoding="utf-8") as f:
             f.writelines(f"{datetime.now():%Y-%m-%d %H:%M} {x}\n" for x in lines)
     return lines
