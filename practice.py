@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8")
 FILE = Path(__file__).parent / "data" / "practice.json"
+MAX_LATE_DAYS = 2  # a forecast made later than this after closing has seen news the entrants had not: research check only, no score
 ASK = {"binary": 'The last line of your answer is: "Probability: ZZ%", 0-100',
        "multiple_choice": "The last lines of your answer give a probability for every option, one per line: Option: ZZ% (sum 100%)",
        "numeric": "The last lines of your answer give your 10th, 20th, 40th, 50th, 60th, 80th and 90th percentiles, one per line: Percentile 10: X"}
@@ -34,9 +35,9 @@ def save(d: dict) -> None:
     FILE.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def add(key: str, title: str, kind: str, resolves: str, criteria: str = "", options=None) -> None:
+def add(key: str, title: str, kind: str, closed: str, resolves: str, criteria: str = "", options=None) -> None:
     d = load()
-    d.setdefault(key, {"title": title, "kind": kind, "resolves": resolves, "criteria": criteria, "options": options, "forecasts": [], "answer": None})
+    d.setdefault(key, {"title": title, "kind": kind, "closed": closed, "resolves": resolves, "criteria": criteria, "options": options, "forecasts": [], "answer": None})
     save(d)
 
 
@@ -50,6 +51,10 @@ def prompt(key: str) -> str:
             "Before answering you write:\n(a) The time left until the outcome is known.\n(b) The status quo outcome if nothing changed.\n"
             "(c) A scenario for each side, or for a surprisingly low and a surprisingly high result.\n"
             "Good forecasters put extra weight on the status quo outcome since the world changes slowly most of the time.\n\n" + ASK[q["kind"]])
+
+
+def fair(q: dict, f: dict) -> bool:
+    return (datetime.fromisoformat(f["at"][:10]) - datetime.fromisoformat(q["closed"][:10])).days <= MAX_LATE_DAYS
 
 
 def score(q: dict, f: dict) -> float | None:
@@ -78,8 +83,9 @@ def report() -> None:
             if q["answer"] is not None and "percentiles" in f:
                 lo, hi = float(f["percentiles"]["10"]), float(f["percentiles"]["90"])
                 tail += ", inside the 80% range" if lo <= float(q["answer"]) <= hi else ", OUTSIDE the 80% range"
+            tail += "" if fair(q, f) else " (too late after closing: research check, not counted)"
             print(f"{k} [{f['model']}] {q['title'][:80]} | {shown} | {tail}")
-            if s is not None:
+            if s is not None and fair(q, f):
                 by.setdefault(f["model"], []).append(s)
     for m, x in by.items():
         err = st.stdev(x) / math.sqrt(len(x)) if len(x) > 1 else float("nan")
