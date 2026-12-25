@@ -56,6 +56,11 @@ jobs:
           MARKET_SOURCES: ${{ vars.MARKET_SOURCES }}
           SOURCES_MODEL: ${{ vars.SOURCES_MODEL }}
           GEMINI_EFFORT: ${{ vars.GEMINI_EFFORT }}
+          AGENT_MODE: ${{ vars.AGENT_MODE }}
+          AGENT_MODELS: ${{ vars.AGENT_MODELS }}
+          AGENT_MAX_USD: ${{ vars.AGENT_MAX_USD }}
+          AGENT_EFFORT: ${{ vars.AGENT_EFFORT }}
+          SEARCH_ENGINES: ${{ vars.SEARCH_ENGINES }}
           FORECAST_MAX_TOKENS: ${{ vars.FORECAST_MAX_TOKENS }}
           QUESTION_CONCURRENCY: ${{ vars.QUESTION_CONCURRENCY }}
       - name: Upload forecast reports (logs)

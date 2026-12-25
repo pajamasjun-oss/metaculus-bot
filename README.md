@@ -90,6 +90,15 @@
    - `--dry-run` 이면 예측만 하고 제출 안 함.
 4. **모드**: `minibench`(연습, 기본값) / `seasonal`(정식 시즌) / `tournament`(둘 다) / `test_questions`(테스트 공간).
 
+### 새 방식: 스스로 조사하는 봇 (`agent.py`, 2026-12-25, 기본 꺼짐)
+
+`AGENT_MODE=on` 이면 Claude Opus 5.6 과 GPT-6.2 Sol 이 각자 검색 → 원문 읽기 → 부족한 점 찾기 → 다시 검색을 반복한 뒤 예측하고, 두 답을 합침.
+
+- 이유: 같은 모델끼리 비교한 Metaculus 자체 봇 43쌍에서 43번 모두 이 방식이 점수가 높았음(`analysis/agent_vs_simple.py`). 우리 봇에서의 효과는 아직 측정 전.
+- 도구: 검색 서비스 2개 동시 사용(Exa, Parallel), 웹페이지·PDF·CSV 열기, 예측시장 가격, 가격 시뮬레이션. 모두 읽기 전용.
+- 한도(모델 하나, 질문 하나당): $0.45, 14단계, 9분. 한도에 닿으면 그때까지 찾은 자료로 답함. 조사가 고장 나거나 잔액이 $3 미만이면 모은 자료로 한 번에 답하는 방식으로 바뀜.
+- 조사 과정은 `reports/agent_*.json` 에 남음. 무료 고장 시험: `python tests/test_agent.py`
+
 ### 파일
 | 파일 | 역할 |
 |---|---|
@@ -120,6 +129,11 @@
 | `QUANT_MODEL` | claude-sonnet-5.6 | 퀀트 모듈이 질문을 해석할 모델(`off`=끔) |
 | `QUANT_WEIGHT` | 0.5 | 숫자 질문 제출 분포에서 퀀트 결과 비중 |
 | `SOURCES_MODEL` | claude-sonnet-5.6 | 원본 직접 읽기 모델(`off`=끔). 날짜가 있는 목록은 월별·일별 건수를 코드로 세어 함께 보여줌. 질문당 약 $0.05 |
+| `AGENT_MODE` | off | on = 스스로 조사하는 새 방식 |
+| `AGENT_MODELS` | claude-opus-5.6, gpt-6.2-sol | 새 방식에서 쓸 모델 |
+| `AGENT_MAX_USD` | 0.45 | 모델 하나가 질문 하나에 쓸 최대 금액 |
+| `AGENT_EFFORT` | medium | 새 방식의 생각하는 양(off=모델 기본값) |
+| `SEARCH_ENGINES` | exa,parallel | 새 방식의 검색 서비스 |
 | `GEMINI_EFFORT` | low | Gemini 의 생각하는 양(low/medium/high, off=모델 기본값). off 로 두면 비용의 약 절반을 차지 |
 | `MARKETS_MODEL` | claude-haiku-5.5 | 예측시장 조회 모델(`off`=끔). 질문당 약 1원 |
 | `MARKET_SOURCES` | `kalshi,manifold` | 조회할 예측시장 |

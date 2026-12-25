@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextvars
 import itertools
 import json
 import logging
@@ -49,6 +50,7 @@ from forecasting_tools import (  # noqa: E402
 )
 
 from main import FallTemplateBot2026  # noqa: E402
+import agent  # noqa: E402
 import markets  # noqa: E402
 import quant  # noqa: E402  (main.py only runs its script under __main__)
 import sources  # noqa: E402
@@ -78,9 +80,14 @@ def _has_real(name: str) -> bool:
     return bool(value) and value != "REPLACE_ME"
 
 
-FORECAST_MODELS = [m.strip() for m in _env("FORECAST_MODELS", DEFAULT_FORECAST_MODELS).split(",") if m.strip()]
+# "on": every forecaster researches by itself with tools (agent.py). "off": the old single pass.
+AGENT_MODE = _env("AGENT_MODE", "off").lower() == "on"
+DEFAULT_AGENT_MODELS = "openrouter/anthropic/claude-opus-5.6,openrouter/openai/gpt-6.2-sol"
+FORECAST_MODELS = [m.strip() for m in (_env("AGENT_MODELS", DEFAULT_AGENT_MODELS) if AGENT_MODE
+                                       else _env("FORECAST_MODELS", DEFAULT_FORECAST_MODELS)).split(",") if m.strip()]
 PREDICTIONS_PER_MODEL = int(_env("PREDICTIONS_PER_MODEL", "1"))
-REQUIRED_SUCCESS_RATIO = float(_env("REQUIRED_SUCCESS_RATIO", "0.6"))
+# With two models 0.6 would throw the question away when one of them fails.
+REQUIRED_SUCCESS_RATIO = float(_env("REQUIRED_SUCCESS_RATIO", "0.6" if len(FORECAST_MODELS) > 2 else "0.5"))
 # The seasonal tournament id changes every season (spring 2027 = new id). The
 # forecasting-tools constant may lag behind, so it can be overridden here.
 SEASON_TOURNAMENT_ID = _env("SEASON_TOURNAMENT_ID", str(MetaculusClient.CURRENT_AI_COMPETITION_ID))
@@ -192,7 +199,7 @@ HELPER_MAX_TOKENS = 8000  # research, parser, summarizer, fallback research
 SHORT_MAX_TOKENS = 6000  # resolution check, quant spec, market lookup
 # Questions forecast at the same time (each runs 3 forecasters at once). Past seasons opened at most
 # 6 questions in the same hour, so 2 at a time still finishes well inside the 45-minute job limit.
-QUESTION_CONCURRENCY = max(1, int(_env("QUESTION_CONCURRENCY", "2")))
+QUESTION_CONCURRENCY = max(1, int(_env("QUESTION_CONCURRENCY", "4" if AGENT_MODE else "2")))
 
 
 def _llm(model: str, max_tokens: int = HELPER_MAX_TOKENS) -> GeneralLlm:
@@ -200,6 +207,16 @@ def _llm(model: str, max_tokens: int = HELPER_MAX_TOKENS) -> GeneralLlm:
     if "gemini" in model and GEMINI_EFFORT != "off":
         extra["extra_body"] = {"reasoning": {"effort": GEMINI_EFFORT}}
     return GeneralLlm(model=model, timeout=180, allowed_tries=3, max_tokens=max_tokens, **extra)
+
+
+_question_models: contextvars.ContextVar = contextvars.ContextVar("question_models", default=None)
+
+
+def _forecaster(model: str) -> GeneralLlm:
+    if not AGENT_MODE:
+        return _llm(model, FORECAST_MAX_TOKENS)
+    agent.AgentLlm.trace_dir = REPORTS_DIR
+    return agent.AgentLlm(model=model, timeout=180, allowed_tries=3, max_tokens=FORECAST_MAX_TOKENS)
 
 
 class Study9Bot(FallTemplateBot2026):
@@ -212,17 +229,21 @@ class Study9Bot(FallTemplateBot2026):
 
     async def _run_individual_question_with_error_propagation(self, question):  # type: ignore[override]
         async with self._question_slots:
+            _question_models.set(itertools.cycle([_forecaster(m) for m in FORECAST_MODELS]))  # each question gets every model
             return await super()._run_individual_question_with_error_propagation(question)
 
     _model_cycle = None
 
     def get_llm(self, purpose: str = "default", guarantee_type=None):  # type: ignore[override]
         if purpose == "default" and len(FORECAST_MODELS) > 1:
-            if Study9Bot._model_cycle is None:
-                Study9Bot._model_cycle = itertools.cycle([_llm(m, FORECAST_MAX_TOKENS) for m in FORECAST_MODELS])
-            llm = next(Study9Bot._model_cycle)
-            if guarantee_type == "string_name":
-                return llm.model
+            cycle = _question_models.get()
+            if cycle is None:
+                if Study9Bot._model_cycle is None:
+                    Study9Bot._model_cycle = itertools.cycle([_forecaster(m) for m in FORECAST_MODELS])
+                cycle = Study9Bot._model_cycle
+            if guarantee_type == "string_name":  # only asking for the name must not use up a turn
+                return FORECAST_MODELS[0]
+            llm = next(cycle)
             return llm
         return super().get_llm(purpose, guarantee_type)
 
@@ -374,7 +395,7 @@ def build_bot(publish: bool) -> Study9Bot:
         extra_metadata_in_explanation=True,
         required_successful_predictions=REQUIRED_SUCCESS_RATIO,
         llms={
-            "default": _llm(FORECAST_MODELS[0], FORECAST_MAX_TOKENS),
+            "default": _forecaster(FORECAST_MODELS[0]),
             "summarizer": helper,
             "researcher": researcher,
             "parser": helper,
