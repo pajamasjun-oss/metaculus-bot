@@ -12,6 +12,7 @@ The ledger stays on this PC (data/ is not committed).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import statistics as st
@@ -53,6 +54,11 @@ def prompt(key: str) -> str:
             "Good forecasters put extra weight on the status quo outcome since the world changes slowly most of the time.\n\n" + ASK[q["kind"]])
 
 
+def method() -> str:
+    """Short fingerprint of the way of working (agent.py), so a better score can be traced to the method or to the AI."""
+    return hashlib.sha256((Path(__file__).parent / "agent.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:6]
+
+
 def fair(q: dict, f: dict) -> bool:
     return (datetime.fromisoformat(f["at"][:10]) - datetime.fromisoformat(q["closed"][:10])).days <= MAX_LATE_DAYS
 
@@ -86,7 +92,7 @@ def report() -> None:
             tail += "" if fair(q, f) else " (too late after closing: research check, not counted)"
             print(f"{k} [{f['model']}] {q['title'][:80]} | {shown} | {tail}")
             if s is not None and fair(q, f):
-                by.setdefault(f["model"], []).append(s)
+                by.setdefault(f"{f['model']} / method {f.get('method', '?')}", []).append(s)
     for m, x in by.items():
         err = st.stdev(x) / math.sqrt(len(x)) if len(x) > 1 else float("nan")
         print(f"\n{m}: average {st.mean(x):+.1f} (rough error {err:.1f}) on {len(x)} scored questions")
@@ -108,7 +114,7 @@ def main() -> None:
         d, f = load(), json.loads(a[2])
         if d[a[0]]["answer"] is not None:
             raise SystemExit("already resolved: a forecast now would be cheating")
-        d[a[0]]["forecasts"].append({"model": a[1], "at": datetime.now(timezone.utc).isoformat()[:16], **f})
+        d[a[0]]["forecasts"].append({"model": a[1], "method": method(), "at": datetime.now(timezone.utc).isoformat()[:16], **f})
         save(d)
     elif cmd == "resolve":
         d = load()
