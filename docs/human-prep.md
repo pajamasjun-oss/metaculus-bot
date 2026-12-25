@@ -1,5 +1,7 @@
 # 직접 참가 준비: Market Pulse, Metaculus Cup, ACX
 
+> **2026-12-26 사용자 결정:** 상금이 노력에 비해 적어 사람이 직접 참가하는 대회(Market Pulse, Metaculus Cup, ACX)는 참가하지 않는다. 아래의 직접 참가 항목은 참고용. 남은 것은 봇(미니대회 → FutureEval 여름)과 DrivenData 도전 여부 결정(1월 15일).
+
 ## 공통 준비 (나)
 - [ ] 봇 계정이 아닌 본인 Metaculus 계정으로 로그인되는지 확인
 - [ ] 계정 메일을 볼 수 있는지 확인(당첨 안내가 메일로 옴)
