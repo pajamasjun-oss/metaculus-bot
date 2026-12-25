@@ -60,6 +60,7 @@ jobs:
           AGENT_MODELS: ${{ vars.AGENT_MODELS }}
           AGENT_MAX_USD: ${{ vars.AGENT_MAX_USD }}
           AGENT_EFFORT: ${{ vars.AGENT_EFFORT }}
+          AGENT_ANSWERS: ${{ vars.AGENT_ANSWERS }}
           SEARCH_ENGINES: ${{ vars.SEARCH_ENGINES }}
           AGENT_EXTREMIZE_K: ${{ vars.AGENT_EXTREMIZE_K }}
           AGENT_MC_SHARPEN_A: ${{ vars.AGENT_MC_SHARPEN_A }}

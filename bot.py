@@ -38,6 +38,7 @@ dotenv.load_dotenv()
 from bot_helpers import check_environment, print_run_summary_banner  # noqa: E402
 from forecasting_tools import (  # noqa: E402
     BinaryQuestion,
+    DateQuestion,
     ForecastReport,
     GeneralLlm,
     MetaculusClient,
@@ -82,11 +83,13 @@ def _has_real(name: str) -> bool:
 
 # "on": every forecaster researches by itself with tools (agent.py). "off": the old single pass.
 AGENT_MODE = _env("AGENT_MODE", "off").lower() == "on"
-# Same-round comparison with Metaculus' best house bot (analysis/expected_performance.py): Fable and Gemini 4 came closest.
-DEFAULT_AGENT_MODELS = "openrouter/anthropic/claude-fable-5.2,openrouter/google/gemini-4-neon"
+# Gemini 4: close to Metaculus' best house bot in the same rounds (analysis/expected_performance.py). Opus 5.6 (2026-12-21, no forecasting
+# record yet): scores above Fable 5.2 on general benchmarks at half the price, so it can afford about twice the research.
+DEFAULT_AGENT_MODELS = "openrouter/anthropic/claude-opus-5.6,openrouter/google/gemini-4-neon"
 FORECAST_MODELS = [m.strip() for m in (_env("AGENT_MODELS", DEFAULT_AGENT_MODELS) if AGENT_MODE
                                        else _env("FORECAST_MODELS", DEFAULT_FORECAST_MODELS)).split(",") if m.strip()]
-PREDICTIONS_PER_MODEL = int(_env("PREDICTIONS_PER_MODEL", "1"))
+# Agent bot: each model researches once and then answers this many times; the answers are averaged.
+PREDICTIONS_PER_MODEL = int(_env("AGENT_ANSWERS", "3") if AGENT_MODE else _env("PREDICTIONS_PER_MODEL", "1"))
 # With two models 0.6 would throw the question away when one of them fails.
 REQUIRED_SUCCESS_RATIO = float(_env("REQUIRED_SUCCESS_RATIO", "0.6" if len(FORECAST_MODELS) > 2 else "0.5"))
 # The seasonal tournament id changes every season (spring 2027 = new id). The
@@ -215,11 +218,27 @@ def _llm(model: str, max_tokens: int = HELPER_MAX_TOKENS) -> GeneralLlm:
 _question_models: contextvars.ContextVar = contextvars.ContextVar("question_models", default=None)
 
 
-def _forecaster(model: str) -> GeneralLlm:
+def _forecaster(model: str, backup_research=None) -> GeneralLlm:
     if not AGENT_MODE:
         return _llm(model, FORECAST_MAX_TOKENS)
     agent.AgentLlm.trace_dir = REPORTS_DIR
-    return agent.AgentLlm(model=model, timeout=180, allowed_tries=3, max_tokens=FORECAST_MAX_TOKENS)
+    return agent.AgentLlm(model=model, timeout=180, allowed_tries=3, max_tokens=FORECAST_MAX_TOKENS, backup_research=backup_research)
+
+
+def _average(predictions: list, question, median):
+    """Mean instead of the template's median: with several answers from two models the median drops the outer half of them."""
+    try:
+        if isinstance(question, BinaryQuestion):
+            return sum(predictions) / len(predictions)
+        if isinstance(question, NumericQuestion | DateQuestion):
+            cdfs = [p.get_cdf() for p in predictions]
+            mean = NumericDistribution.from_question(
+                [Percentile(value=ps[0].value, percentile=sum(p.percentile for p in ps) / len(ps)) for ps in zip(*cdfs)], question)
+            mean.get_cdf()  # validate now
+            return mean
+    except Exception as e:
+        logger.warning(f"Averaging failed for {question.page_url}: {str(e)[:200]} - using the median")
+    return median
 
 
 class Study9Bot(FallTemplateBot2026):
@@ -232,7 +251,13 @@ class Study9Bot(FallTemplateBot2026):
 
     async def _run_individual_question_with_error_propagation(self, question):  # type: ignore[override]
         async with self._question_slots:
-            _question_models.set(itertools.cycle([_forecaster(m) for m in FORECAST_MODELS]))  # each question gets every model
+            note: list = []  # the old single web search: only made when an agent found nothing, and then shared
+
+            async def backup():
+                if not note:
+                    note.append(asyncio.ensure_future(self._research_with_fallback(question)))
+                return await asyncio.shield(note[0])
+            _question_models.set(itertools.cycle([_forecaster(m, backup) for m in FORECAST_MODELS]))  # each question gets every model
             return await super()._run_individual_question_with_error_propagation(question)
 
     _model_cycle = None
@@ -252,6 +277,8 @@ class Study9Bot(FallTemplateBot2026):
 
     async def _aggregate_predictions(self, predictions, question):  # type: ignore[override]
         aggregate = await super()._aggregate_predictions(predictions, question)
+        if AGENT_MODE and len(predictions) > 2:
+            aggregate = _average(predictions, question, aggregate)
         if isinstance(question, BinaryQuestion) and EXTREMIZE_K != 1.0:
             adjusted = extremize(aggregate)
             logger.info(
@@ -288,7 +315,7 @@ class Study9Bot(FallTemplateBot2026):
 
     async def run_research(self, question):  # type: ignore[override]
         research, market, direct = await asyncio.gather(
-            self._research_with_fallback(question), self._market_prices(question), self._read_sources(question))
+            self._first_note(question), self._market_prices(question), self._read_sources(question))
         if direct:  # first, so the resolution check (which reads the start) always sees it
             research = direct + "\n\n## Web search summary\n" + research
         is_binary = isinstance(question, BinaryQuestion)
@@ -315,6 +342,11 @@ class Study9Bot(FallTemplateBot2026):
         if check:
             research += "\n\n## Resolution check (careful independent reading of the criteria)\n" + check
         return research
+
+    async def _first_note(self, question) -> str:
+        if AGENT_MODE:  # a shared first note would lead both models to the same mistakes
+            return "(No web search has been done yet.)"
+        return await self._research_with_fallback(question)
 
     async def _market_prices(self, question) -> str | None:
         if MARKETS_MODEL.lower() in ("off", "none", "0"):

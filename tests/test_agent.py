@@ -92,6 +92,10 @@ def go(script, prompt="Q", **limits):
     return out, fb
 
 
+def told(b):  # the bot asked for the final answer
+    return any(m["role"] == "user" and str(m["content"]).startswith("Research time is over") for m in b["messages"][2:])
+
+
 def tool_msgs():
     return [m["content"] for m in SEEN[-1]["messages"] if m["role"] == "tool"]
 
@@ -141,13 +145,16 @@ def main():
     assert out == "ok" and len(t) == 7 and "Not run" in t[5] and all(x.startswith(("Error", "Could not")) for x in t[:5]), t
     print("ok  broken tool calls, private addresses refused, too many calls")
 
-    out, fb = go(lambda b, n: say("ans") if b["tool_choice"] == "none" else call(("web_search", {"query": str(n)}), cost=0.05), MAX_USD=0.3)
+    out, fb = go(lambda b, n: say("ans") if told(b) else call(("web_search", {"query": str(n)}), cost=0.05), MAX_USD=0.3)
+    assert all(b["tool_choice"] == "auto" for b in SEEN)  # a change would be billed as a completely new text
     usd = json.loads(max(agent.AgentLlm.trace_dir.glob("*.json")).read_text(encoding="utf-8"))["usd"]
     assert out == "ans" and usd <= 0.3, usd
-    out, fb = go(lambda b, n: say("ans") if b["tool_choice"] == "none" else call(("web_search", {"query": str(n)}), cost=0), MAX_STEPS=4, MAX_USD=9)
+    out, fb = go(lambda b, n: say("ans") if told(b) else call(("web_search", {"query": str(n)}), cost=0), MAX_STEPS=4, MAX_USD=9)
     assert out == "ans" and len(SEEN) == 5
-    out, fb = go(lambda b, n: say("ans") if b["tool_choice"] == "none" else call(ws), MAX_SECONDS=50)
+    out, fb = go(lambda b, n: say("ans") if told(b) else call(ws), MAX_SECONDS=50)
     assert out == "ans" and len(SEEN) == 1
+    out, fb = go(lambda b, n: say("ans") if b["tool_choice"] == "none" else call(ws), MAX_STEPS=2)  # will not stop calling tools
+    assert out == "ans" and len(SEEN) == 4 and "research time is over" in tool_msgs()[-1]
     print(f"ok  money (${usd:.2f} of 0.30), step and time limits")
 
     out, fb = go(lambda b, n: say("early") if n == 1 else say("checked"))
@@ -165,6 +172,36 @@ def main():
     assert out == "PLAIN" and not SEEN
     BALANCE = 20.0
     print("ok  no research, empty answers, server errors, no credit, low balance -> plain model with the notes")
+
+    async def many(script, backup=None):
+        global SCRIPT
+        SCRIPT = script
+        SEEN.clear()
+        agent._shared.clear()
+        llm = agent.AgentLlm(model="openrouter/anthropic/x", backup_research=backup)
+        return await asyncio.gather(*(llm.invoke("Q") for _ in range(3)))
+    asks = lambda b: sum(m["role"] == "user" for m in b["messages"])
+    r = asyncio.run(many(lambda b, n: call(ws) if n == 1 else say("A" if asks(b) == 1 else "B")))
+    assert r == ["A", "B", "B"] and len(SEEN) == 4, r  # one research, three answers
+    assert SEEN[2]["messages"][:-1] == SEEN[1]["messages"] and SEEN[2]["tools"] == SEEN[1]["tools"] and SEEN[2]["session_id"] == SEEN[1]["session_id"]
+    fb2 = []
+
+    async def plain(self, p, system_prompt=None):
+        fb2.append(p)
+        return "PLAIN"
+
+    async def backup():
+        return "BACKUP NOTE"
+    agent.GeneralLlm.invoke, keep = plain, agent.GeneralLlm.invoke
+    try:
+        r = asyncio.run(many(lambda b, n: call(ws) if n == 1 else say("A") if asks(b) == 1 else (500, {"error": {"message": "x"}})))
+        assert r == ["A", "PLAIN", "PLAIN"] and "fact from openai" in fb2[0]
+        fb2.clear()
+        r = asyncio.run(many(lambda b, n: (500, {"error": {"message": "x"}}), backup))
+        assert r == ["PLAIN"] * 3 and all("BACKUP NOTE" in p for p in fb2)
+    finally:
+        agent.GeneralLlm.invoke = keep
+    print("ok  one research, several answers; failed extra answers; backup search note")
 
     async def two():
         global SCRIPT
