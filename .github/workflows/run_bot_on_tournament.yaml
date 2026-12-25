@@ -66,6 +66,9 @@ jobs:
           GEMINI_EFFORT: ${{ vars.GEMINI_EFFORT }}
           FORECAST_MAX_TOKENS: ${{ vars.FORECAST_MAX_TOKENS }}
           QUESTION_CONCURRENCY: ${{ vars.QUESTION_CONCURRENCY }}
+          MINIBENCH_START_AFTER: ${{ vars.MINIBENCH_START_AFTER }}
+          # Timer runs are only the backup for the PC: leave fresh questions to it (no double cost)
+          MIN_OPEN_MINUTES: ${{ (github.event_name == 'schedule' || inputs.source == 'timer') && '60' || '0' }}
       - name: Upload forecast reports (logs)
         if: always()
         uses: actions/upload-artifact@v6

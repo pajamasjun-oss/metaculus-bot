@@ -85,6 +85,11 @@ REQUIRED_SUCCESS_RATIO = float(_env("REQUIRED_SUCCESS_RATIO", "0.6"))
 # forecasting-tools constant may lag behind, so it can be overridden here.
 SEASON_TOURNAMENT_ID = _env("SEASON_TOURNAMENT_ID", str(MetaculusClient.CURRENT_AI_COMPETITION_ID))
 MINIBENCH_ID = _env("MINIBENCH_ID", MetaculusClient.CURRENT_MINIBENCH_ID)
+# Auto start: MiniBench rounds that started before this day are never forecast. Credits are judged on the FIRST round a
+# bot maker enters, so the round of 2026-12-14 must stay untouched; the next one is expected on 2026-12-28.
+MINIBENCH_START_AFTER = _env("MINIBENCH_START_AFTER", "2026-12-20")
+# Backup runner (GitHub timer) only takes questions open at least this long, so it does not pay twice for the PC's work.
+MIN_OPEN_MINUTES = int(_env("MIN_OPEN_MINUTES", "0"))
 REPORTS_DIR = Path(_env("REPORTS_DIR", "reports"))
 
 
@@ -407,6 +412,41 @@ def _pick_diverse(questions: list, n: int) -> list:
     return picked[:n]
 
 
+def current_minibench() -> int | None:
+    """Id of the active MiniBench round, or None while it is still a round we must not enter. Errors are raised (no forecasts)."""
+    import requests
+
+    r = requests.get(
+        f"https://www.metaculus.com/api/projects/tournaments/{MINIBENCH_ID}/",
+        headers={"Authorization": f"Token {os.getenv('METACULUS_TOKEN', '').strip()}"},
+        timeout=30,
+    )
+    r.raise_for_status()
+    d = r.json()
+    start = str(d["start_date"])[:10]
+    datetime.strptime(start, "%Y-%m-%d")
+    if start < MINIBENCH_START_AFTER:
+        logger.info(f"MiniBench round {d['id']} started {start}: waiting for one that starts on or after {MINIBENCH_START_AFTER}")
+        return None
+    logger.info(f"MiniBench round {d['id']} started {start}: entering")
+    return int(d["id"])
+
+
+def _open_long_enough(questions: list) -> list:
+    if MIN_OPEN_MINUTES <= 0:
+        return questions
+    now = datetime.now(timezone.utc)
+    keep = []
+    for q in questions:
+        t = q.open_time
+        if t is not None and t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        if t is None or (now - t).total_seconds() >= MIN_OPEN_MINUTES * 60:
+            keep.append(q)
+    logger.info(f"Backup runner: {len(keep)} of {len(questions)} open question(s) are at least {MIN_OPEN_MINUTES} min old")
+    return keep
+
+
 async def run(mode: str, publish: bool, max_questions: int = 0) -> list[ForecastReport | BaseException]:
     bot = build_bot(publish)
     if mode == "test_questions":
@@ -415,13 +455,15 @@ async def run(mode: str, publish: bool, max_questions: int = 0) -> list[Forecast
     for target in _targets(mode):
         logger.info(f"=== Forecasting on tournament: {target} ===")
         try:
+            if str(target) == str(MINIBENCH_ID):
+                target = current_minibench()
+                if target is None:
+                    continue
+            questions = _open_long_enough(bot.metaculus_client.get_all_open_questions_from_tournament(target))
             if max_questions > 0:
-                questions = bot.metaculus_client.get_all_open_questions_from_tournament(target)
                 questions = _pick_diverse(questions, max_questions)
                 logger.info(f"Limiting to {len(questions)} question(s): {[q.page_url for q in questions]}")
-                results += await bot.forecast_questions(questions, return_exceptions=True)
-            else:
-                results += await bot.forecast_on_tournament(target, return_exceptions=True)
+            results += await bot.forecast_questions(questions, return_exceptions=True)
         except Exception as e:  # e.g. tournament id not found, API down
             logger.exception(f"Could not load tournament {target}")
             results.append(e)
