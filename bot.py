@@ -82,7 +82,8 @@ def _has_real(name: str) -> bool:
 
 # "on": every forecaster researches by itself with tools (agent.py). "off": the old single pass.
 AGENT_MODE = _env("AGENT_MODE", "off").lower() == "on"
-DEFAULT_AGENT_MODELS = "openrouter/anthropic/claude-opus-5.6,openrouter/openai/gpt-6.2-sol"
+# Same-round comparison with Metaculus' best house bot (analysis/expected_performance.py): Fable and Gemini 4 came closest.
+DEFAULT_AGENT_MODELS = "openrouter/anthropic/claude-fable-5.2,openrouter/google/gemini-4-neon"
 FORECAST_MODELS = [m.strip() for m in (_env("AGENT_MODELS", DEFAULT_AGENT_MODELS) if AGENT_MODE
                                        else _env("FORECAST_MODELS", DEFAULT_FORECAST_MODELS)).split(",") if m.strip()]
 PREDICTIONS_PER_MODEL = int(_env("PREDICTIONS_PER_MODEL", "1"))
@@ -105,7 +106,9 @@ REPORTS_DIR = Path(_env("REPORTS_DIR", "reports"))
 # k=1.4 on log-odds improved log score ~5% out-of-sample. That was for a ~100-bot median,
 # so we start weaker and raise it only after checking OUR bot's MiniBench results.
 # k=1.0 turns it off. The transform is invertible, so raw forecasts can be recovered later.
-EXTREMIZE_K = float(_env("EXTREMIZE_K", "1.15"))
+# Off for the agent bot: tuned on a ~100-bot median, and bots that pushed their numbers tended to score lower in two maker surveys.
+# It has its own setting so that an EXTREMIZE_K left over from the old bot cannot switch it on.
+EXTREMIZE_K = float(_env("AGENT_EXTREMIZE_K", "1.0") if AGENT_MODE else _env("EXTREMIZE_K", "1.15"))
 PROB_FLOOR, PROB_CEIL = 0.01, 0.99
 
 
@@ -119,7 +122,7 @@ def extremize(p: float, k: float = EXTREMIZE_K) -> float:
 
 # Same idea for multiple choice: p_i' proportional to p_i ** MC_SHARPEN_A.
 # Past 3 seasons (docs/analysis-2026-12-22.md): a=1.15 improved log score in every season.
-MC_SHARPEN_A = float(_env("MC_SHARPEN_A", "1.15"))
+MC_SHARPEN_A = float(_env("AGENT_MC_SHARPEN_A", "1.0") if AGENT_MODE else _env("MC_SHARPEN_A", "1.15"))
 MC_FLOOR = 0.005
 
 

@@ -61,6 +61,8 @@ jobs:
           AGENT_MAX_USD: ${{ vars.AGENT_MAX_USD }}
           AGENT_EFFORT: ${{ vars.AGENT_EFFORT }}
           SEARCH_ENGINES: ${{ vars.SEARCH_ENGINES }}
+          AGENT_EXTREMIZE_K: ${{ vars.AGENT_EXTREMIZE_K }}
+          AGENT_MC_SHARPEN_A: ${{ vars.AGENT_MC_SHARPEN_A }}
           FORECAST_MAX_TOKENS: ${{ vars.FORECAST_MAX_TOKENS }}
           QUESTION_CONCURRENCY: ${{ vars.QUESTION_CONCURRENCY }}
       - name: Upload forecast reports (logs)

@@ -58,6 +58,10 @@ def call(*calls, cost=0.02):
 
 def found(body):
     e = body["plugins"][0]["engine"]
+    if e == "native":
+        return 200, {"choices": [{"message": {"content": "fact from openai\nsee metaculus.com for 12%", "annotations": [
+            {"type": "url_citation", "url_citation": {"url": u, "title": "t"}} for u in ("https://openai.example/a", "https://www.metaculus.com/q/1")]}}],
+            "usage": {"cost": 0.01}}
     return 200, {"choices": [{"message": {"content": "x", "annotations": [
         {"type": "url_citation", "url_citation": {"url": f"https://{e}.example/a", "title": e, "content": f"fact from {e}"}},
         {"type": "url_citation", "url_citation": {"url": "https://same.example/", "title": "same", "content": "shared"}},
@@ -105,22 +109,30 @@ def main():
 
     out, fb = go(lambda b, n: call(ws) if n == 1 else say("Probability: 30%"))
     t = tool_msgs()[0]
-    assert out == "Probability: 30%" and not fb and "fact from exa" in t and "fact from parallel" in t
-    assert t.count("same.example") == 1 and "metaculus" not in t
+    assert out == "Probability: 30%" and not fb and "fact from openai" in t and "fact from parallel" in t and "exa.example" not in t
+    assert t.count("same.example") == 1 and "https://openai.example/a" in t and "metaculus" not in t
     m = SEEN[-1]["messages"]
     assert m[2]["reasoning_details"] == [{"sig": "keep"}] and m[3]["tool_call_id"] == "c0" and SEEN[0]["cache_control"]
     tr = json.loads(next(agent.AgentLlm.trace_dir.glob("*.json")).read_text(encoding="utf-8"))
     assert abs(tr["usd"] - 0.06) < 1e-9 and tr["stop"] == "done", tr
     print("ok  search, answer, cost sum, no Metaculus pages, reasoning kept")
 
-    SEARCH = lambda b: found(b) if b["plugins"][0]["engine"] == "exa" else (500, {"error": {"message": "down"}})
+    for down in ("native", "parallel"):  # one service down: exa stands in
+        SEARCH = lambda b: found(b) if b["plugins"][0]["engine"] != down else (500, {"error": {"message": "down"}})
+        go(lambda b, n: call(ws) if n == 1 else say("ok"))
+        t = tool_msgs()[0]
+        assert "fact from exa" in t and ("fact from parallel" in t) == (down == "native") and ("fact from openai" in t) == (down == "parallel")
+    SEARCH = lambda b: found(b) if b["plugins"][0]["engine"] != "native" else say("I remember 42")  # no source given = not a search
     go(lambda b, n: call(ws) if n == 1 else say("ok"))
-    assert "fact from exa" in tool_msgs()[0]
+    assert "remember" not in tool_msgs()[0] and "fact from exa" in tool_msgs()[0]
     SEARCH = lambda b: (500, {"error": {"message": "down"}})
     out, fb = go(lambda b, n: call(ws) if n == 1 else say("ok"))
     assert out == "ok" and "Search failed" in tool_msgs()[0]
     SEARCH = found
-    print("ok  one or both search services down")
+    print("ok  search services down or answering from memory")
+    out, fb = go(lambda b, n: call(("calculate", {"code": "print(6*7)"}), ("calculate", {"code": "import os"})) if n == 1 else say("ok"))
+    assert tool_msgs()[0] == "42" and tool_msgs()[1].startswith("Error")
+    print("ok  calculator")
 
     bad = [("web_search", "{broken"), ("nope", {}), ("open_page", {"url": "file:///c:/x", "looking_for": "x"}),
            ("open_page", {"url": "http://127.0.0.1:1/", "looking_for": "x"}), ("price_model", {"series": "x", "statistic": "level_at", "end": "?"})]
@@ -141,9 +153,9 @@ def main():
     out, fb = go(lambda b, n: say("early") if n == 1 else say("checked"))
     assert out == "checked" and len(SEEN) == 2
     out, fb = go(lambda b, n: call(ws) if n == 1 else say("", finish="length"))
-    assert out == "PLAIN" and len(SEEN) == 4 and "fact from exa" in fb[0] and fb[0].endswith("Q"), (out, len(SEEN))
+    assert out == "PLAIN" and len(SEEN) == 4 and "fact from openai" in fb[0] and fb[0].endswith("Q"), (out, len(SEEN))
     out, fb = go(lambda b, n: call(ws) if n == 1 else (500, {"error": {"message": "x"}}))
-    assert out == "PLAIN" and "fact from exa" in fb[0]
+    assert out == "PLAIN" and "fact from openai" in fb[0]
     out, fb = go(lambda b, n: (200, b"not json"))
     assert out == "PLAIN" and len(SEEN) == 3
     out, fb = go(lambda b, n: (402, {"error": {"code": 402, "message": "credits"}}))

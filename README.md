@@ -92,10 +92,13 @@
 
 ### 새 방식: 스스로 조사하는 봇 (`agent.py`, 2026-12-25, 기본 꺼짐)
 
-`AGENT_MODE=on` 이면 Claude Opus 5.6 과 GPT-6.2 Sol 이 각자 검색 → 원문 읽기 → 부족한 점 찾기 → 다시 검색을 반복한 뒤 예측하고, 두 답을 합침.
+`AGENT_MODE=on` 이면 Claude Fable 5.2 와 Gemini 4 Neon 이 각자 검색 → 원문 읽기 → 부족한 점 찾기 → 다시 검색을 반복한 뒤 예측하고, 두 답을 합침.
 
 - 이유: 같은 모델끼리 비교한 Metaculus 자체 봇 43쌍에서 43번 모두 이 방식이 점수가 높았음(`analysis/agent_vs_simple.py`). 우리 봇에서의 효과는 아직 측정 전.
-- 도구: 검색 서비스 2개 동시 사용(Exa, Parallel), 웹페이지·PDF·CSV 열기, 예측시장 가격, 가격 시뮬레이션. 모두 읽기 전용.
+- AI 선택 근거: 같은 회차에서 Metaculus 최상위 자체 봇과 비교한 점수 차이(`analysis/expected_performance.py`). 최신 모델은 1~2회 성적뿐이라 확실하지 않음.
+- 도구: 검색 서비스 2개 동시 사용(OpenAI 자체 검색, Parallel. 하나가 실패하면 Exa 가 대신함), 웹페이지·PDF·CSV 열기, 예측시장 가격, 가격 시뮬레이션, 계산기. 모두 읽기 전용.
+- 계산기(`calc.py`): AI 가 쓴 짧은 계산식을 따로 분리해 실행. 파일·인터넷·API 키에 접근할 수 없고 8초·500MB 에서 멈춤. 시험: `python tests/test_calc.py`
+- 확률 보정(`EXTREMIZE_K`, `MC_SHARPEN_A`)은 이 방식에서 끔. 켜려면 `AGENT_EXTREMIZE_K`, `AGENT_MC_SHARPEN_A`.
 - 한도(모델 하나, 질문 하나당): $0.45, 14단계, 9분. 한도에 닿으면 그때까지 찾은 자료로 답함. 조사가 고장 나거나 잔액이 $3 미만이면 모은 자료로 한 번에 답하는 방식으로 바뀜.
 - 조사 과정은 `reports/agent_*.json` 에 남음. 무료 고장 시험: `python tests/test_agent.py`
 
@@ -103,6 +106,7 @@
 | 파일 | 역할 |
 |---|---|
 | `bot.py` | 우리 봇(실행 진입점) |
+| `agent.py`, `calc.py` | 새 방식의 조사 반복, 계산기 |
 | `quant.py`, `markets.py`, `sources.py` | 퀀트 모듈, 예측시장 조회, 원본 읽기 (`python quant.py`, `python markets.py`, `python sources.py 주소` 로 단독 시험) |
 | `main.py`, `bot_helpers.py`, `main_with_no_framework.py`, `integrations/` | 공식 템플릿 원본 |
 | `.github/workflows/run_bot_on_tournament.yaml` | 대회 예측 실행 (예비용: GitHub 예약은 몇 시간에 한 번만 돎) |
@@ -130,18 +134,18 @@
 | `QUANT_WEIGHT` | 0.5 | 숫자 질문 제출 분포에서 퀀트 결과 비중 |
 | `SOURCES_MODEL` | claude-sonnet-5.6 | 원본 직접 읽기 모델(`off`=끔). 날짜가 있는 목록은 월별·일별 건수를 코드로 세어 함께 보여줌. 질문당 약 $0.05 |
 | `AGENT_MODE` | off | on = 스스로 조사하는 새 방식 |
-| `AGENT_MODELS` | claude-opus-5.6, gpt-6.2-sol | 새 방식에서 쓸 모델 |
+| `AGENT_MODELS` | claude-fable-5.2, gemini-4-neon | 새 방식에서 쓸 모델 |
 | `AGENT_MAX_USD` | 0.45 | 모델 하나가 질문 하나에 쓸 최대 금액 |
 | `AGENT_EFFORT` | medium | 새 방식의 생각하는 양(off=모델 기본값) |
-| `SEARCH_ENGINES` | exa,parallel | 새 방식의 검색 서비스 |
+| `SEARCH_ENGINES` | openai,parallel,exa | 새 방식의 검색 서비스. 앞 2개를 함께 쓰고 나머지는 예비 |
 | `GEMINI_EFFORT` | low | Gemini 의 생각하는 양(low/medium/high, off=모델 기본값). off 로 두면 비용의 약 절반을 차지 |
 | `MARKETS_MODEL` | claude-haiku-5.5 | 예측시장 조회 모델(`off`=끔). 질문당 약 1원 |
 | `MARKET_SOURCES` | `kalshi,manifold` | 조회할 예측시장 |
 | `FORECAST_MAX_TOKENS` | 24000 | 예측 AI 답변 길이 상한(OpenRouter 미리 잡는 금액 제한). 측정 최대 약 1.1만 |
 | `QUESTION_CONCURRENCY` | 2 | 동시에 예측하는 질문 수 |
 | `RESOLUTION_CHECK_MODEL` | claude-sonnet-5.6 | 판정 기준 확인 단계 모델(`off`=끔). 질문당 약 2~3센트 |
-| `MC_SHARPEN_A` | 1.15 | 객관식 확률 보정 세기(1.0=끔). 과거 3시즌 모두 개선 |
-| `EXTREMIZE_K` | 1.15 | 예/아니오 확률 보정 세기(1.0=끔). 과거 3시즌 모두에서 1.15가 점수 개선. MiniBench 결과 보고 조정 |
+| `MC_SHARPEN_A` | 1.15 | 옛 방식 전용. 객관식 확률 보정 세기(1.0=끔). 과거 3시즌 모두 개선 |
+| `EXTREMIZE_K` | 1.15 | 옛 방식 전용. 예/아니오 확률 보정 세기(1.0=끔). 과거 3시즌 모두에서 1.15가 점수 개선. MiniBench 결과 보고 조정 |
 
 ### PC 자동 실행 (주 실행)
 - Windows 작업 스케줄러의 **`MetaculusBot`** 작업이 30분마다(매시 08·38분) `scheduled_run.py` 를 창 없이 실행. 기본 `minibench`, `.env` 의 `BOT_MODE` 로 변경.
