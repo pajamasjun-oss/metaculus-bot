@@ -110,6 +110,7 @@ def main():
     agent.asyncio.sleep = lambda s, *a: real_sleep(min(s, 0.05))
     SEARCH = found
     ws = ("web_search", {"query": "a"})
+    agent.MUST_OPEN = False  # tested on its own below
 
     out, fb = go(lambda b, n: call(ws) if n == 1 else say("Probability: 30%"))
     t = tool_msgs()[0]
@@ -172,6 +173,35 @@ def main():
     assert out == "PLAIN" and not SEEN
     BALANCE = 20.0
     print("ok  no research, empty answers, server errors, no credit, low balance -> plain model with the notes")
+
+    agent.MUST_OPEN = True
+    real_open, opened = agent.RUNNERS["open_page"], []
+
+    async def page(client, args, context):
+        opened.append(args["url"])
+        return ("Could not read it." if "bad" in args["url"] else "official page of 2026-12-29"), 0.0
+    agent.RUNNERS["open_page"] = page
+    op, bad_op = ("open_page", {"url": "https://a.example", "looking_for": "x"}), ("open_page", {"url": "https://bad.example", "looking_for": "x"})
+    checks = lambda: sum(m["content"] == agent.CHECK for m in SEEN[-1]["messages"])
+    out, fb = go(lambda b, n: call(ws) if n == 1 else say("draft") if n == 2 else call(op) if n == 3 else say("final"))
+    assert out == "final" and checks() == 1 and opened and "draft" not in str(SEEN[-1]["messages"]), out
+    out, fb = go(lambda b, n: call(ws, op) if n == 1 else say("final"))
+    assert out == "final" and len(SEEN) == 2 and not checks()  # page already read: no extra turn
+    out, fb = go(lambda b, n: call(ws, bad_op) if n == 1 else say(f"a{n}"))
+    assert out == "a3" and checks() == 1  # page could not be read: asked once, then accepted
+    out, fb = go(lambda b, n: call(ws) if n == 1 else say("draft") if n == 2 else (500, {"error": {"message": "x"}}))
+    assert out == "draft" and not fb  # the extra look fails: the first answer is not lost
+    out, fb = go(lambda b, n: call(ws) if n == 1 else say("draft") if n == 2 else (402, {"error": {"code": 402, "message": "credits"}}))
+    assert out == "draft" and not fb
+    out, fb = go(lambda b, n: call(ws) if n == 1 else say("draft") if n == 2 else say("", finish="length"))
+    assert out == "draft" and not fb
+    out, fb = go(lambda b, n: say("ans") if told(b) else call(ws) if n == 1 else say("draft") if n == 2 else call(ws), MAX_STEPS=3)
+    assert out == "ans"
+    out, fb = go(lambda b, n: say("ans") if told(b) else call(ws, cost=0.05) if n == 1 else say("draft", cost=0.2), MAX_USD=0.3)
+    assert out == "ans" and len(SEEN) == 3  # no money left for more research: straight to the answer
+    agent.RUNNERS["open_page"], agent.MUST_OPEN = real_open, False
+    assert "2027-01-01" in agent.SYSTEM.format(today="2027-01-01")
+    print("ok  original page asked for once, never at the price of a lost answer")
 
     async def many(script, backup=None):
         global SCRIPT
